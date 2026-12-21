@@ -18,7 +18,7 @@ class EldenRing(Game):
     """Elden Ring game interface."""
 
     game_id = "EldenRing"
-    process_name = "eldenring.exe"
+    process_name = "start_protected_game.exe"
     app_id = 1245620
 
     def __init__(self):

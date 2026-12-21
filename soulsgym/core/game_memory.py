@@ -65,17 +65,16 @@ class GameMemory(metaclass=Singleton):
     platform-specific low-level backend.
     """
 
-    def __init__(self, process_name: str = "DarkSoulsIII.exe"):
+    def __init__(self, game_id: str, process_name: str):
         """Initialize the cache and pointer attributes.
 
         If the game is not open, the pointer values can't be inferred which causes an exception.
 
         Args:
-            process_name: The target process name. Should always be DarkSoulsIII.exe, unless the app
-                name changes.
+            game_id: The name of the game.
+            process_name: The name of the game process.
         """
-        self.process_name = process_name
-        self.pid = get_pid(self.process_name)
+        self.pid = get_pid(process_name)
         if SYSTEM is System.WINDOWS:
             self._backend = _PymemBackend(self.pid, process_name)
         elif SYSTEM is System.LINUX:
@@ -84,7 +83,7 @@ class GameMemory(metaclass=Singleton):
             raise NotImplementedError(f"GameMemory not implemented for {SYSTEM}!")
         self.base_address = self._backend.base_address
         self.address_cache: dict[str, int] = {}
-        self.bases = self._load_bases(process_name)
+        self.bases = self._load_bases(game_id)
 
     def resolve_record(self, record: AddressRecord) -> int:
         """Resolve an address record by following its pointer chain to the final address.
@@ -303,19 +302,9 @@ class GameMemory(metaclass=Singleton):
         """Read an 8-byte pointer from memory."""
         return int.from_bytes(self._backend.read_bytes(address, 8), "little")
 
-    def _load_bases(self, process_name: str) -> dict:
-        match process_name:
-            case "DarkSoulsIII.exe":
-                game = "DarkSoulsIII"
-            case "eldenring.exe":  # Not an error, eldenring.exe isn't capitalized
-                game = "EldenRing"
-            case _:
-                raise ValueError(f"Process name '{process_name}' not supported!")
-        if address_bases[game] is None:
-            bases = {}
-        else:
-            bases = {name: addr + self.base_address for name, addr in address_bases[game].items()}
-        for base_key, base in address_base_patterns[game].items():
+    def _load_bases(self, game_id: str) -> dict:
+        bases = {name: addr + self.base_address for name, addr in address_bases[game_id].items()}
+        for base_key, base in address_base_patterns[game_id].items():
             pattern = bytes(base["pattern"], "ASCII")
             addr = self._backend.pattern_scan(pattern)
             if "offset" in base:

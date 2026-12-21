@@ -26,7 +26,7 @@ class LockOnFailure(SoulsGymException):
 
 
 class InjectionFailure(SoulsGymException):
-    """Speedhack DLL injection failure."""
+    """A DLL is not loaded or failed to install its hooks."""
 
 
 class InvalidGameSettings(SoulsGymException):

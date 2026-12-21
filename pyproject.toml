@@ -33,8 +33,7 @@ dependencies = [
     "iced-x86>=1.21.0",
 ]
 
-# random.choice does not work with numpy on 3.11.0/1 (https://github.com/python/cpython/issues/100805)
-requires-python = ">=3.11.2"
+requires-python = ">=3.14"
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -51,9 +50,13 @@ namespaces = true
 soulsgym = [
     "core/data/darksouls3/*.yaml",
     "core/data/eldenring/*.yaml",
+    "core/game_bridge/_bin/*.dll",
     "core/speedhack/_bin/*.dll",
     "envs/config/*.yaml",
 ]
+
+[tool.uv]
+exclude-newer = "7 days"
 
 [tool.ruff]
 # Exclude a variety of commonly ignored directories.
@@ -91,7 +94,7 @@ exclude = [
 
 line-length = 100
 indent-width = 4
-target-version = "py312"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "D", "TCH", "ANN"]

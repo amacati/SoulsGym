@@ -1,0 +1,10 @@
+; Our DLL loads as a dinput8 proxy at startup. The game then imports its DirectInput functions from
+; us, so we mirror the original DLL by forwarding its functions. The original DLL is expected to be
+; present under dinput8_hook.dll. GetdfDIJoystick is missing because Proton does not export it.
+
+EXPORTS
+DirectInput8Create=dinput8_hook.DirectInput8Create
+DllCanUnloadNow=dinput8_hook.DllCanUnloadNow
+DllGetClassObject=dinput8_hook.DllGetClassObject
+DllRegisterServer=dinput8_hook.DllRegisterServer
+DllUnregisterServer=dinput8_hook.DllUnregisterServer

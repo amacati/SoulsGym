@@ -1,0 +1,32 @@
+[package]
+name = "game_bridge"
+version = "0.1.0"
+edition = "2024"
+description = "SoulsGym game bridge that controls the game from inside its process."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+dearxan = "0.5.8"
+ilhook = "2.3"
+# unsafe_alignment: the Souls games' import tables start at addresses aligned to only 4 bytes.
+# pelite rejects this by default. The feature lets pelite read their entries at any alignment.
+pelite = { version = "0.10", default-features = false, features = ["std", "unsafe_alignment"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

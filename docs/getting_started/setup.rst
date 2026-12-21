@@ -17,7 +17,7 @@ The soulsgym package can be installed with pip:
     pip install soulsgym
 
 .. note::
-    You need at least Python 3.11.2 to run soulsgym! See the project's pyproject.toml for more
+    You need at least Python 3.14 to run soulsgym! See the project's pyproject.toml for more
     details.
 
 Linux (Proton)

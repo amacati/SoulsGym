@@ -13,7 +13,7 @@ from tests.utils import type_assert, greater_than_assert, geq_assert, shape_asse
 @cache
 def game_not_open():
     try:
-        get_pid("eldenring.exe")
+        get_pid(EldenRing.process_name)
         e = EldenRing()
         if not e.is_ingame:
             warnings.warn("EldenRing: Player is not in-game.")

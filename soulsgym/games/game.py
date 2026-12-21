@@ -98,7 +98,7 @@ class Game(ABC):
         super().__init__()
         self.data = StaticGameData(self.game_id)
         platform.boot(self.app_id, self.process_name)
-        self.mem = GameMemory(process_name=self.process_name)
+        self.mem = GameMemory(self.game_id, self.process_name)
         self.mem.clear_cache()  # If the singleton already exists, clear the cache
         self._game_window = GameWindow(self.game_id)
         self._game_input = GameInput(self.game_id)  # Necessary for camera control etc

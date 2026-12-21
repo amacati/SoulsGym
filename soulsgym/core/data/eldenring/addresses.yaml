@@ -128,4 +128,4 @@ addresses:
     offsets: [0x2831]
     type: bytes
     length: 1
-bases:
+bases: {}

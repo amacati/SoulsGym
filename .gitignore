@@ -136,6 +136,7 @@ tests/debug
 **/*.html
 **/*.PTR*
 **/.vs
+.claude
 soulsgym/core/speedhack/_C/x64
 soulsgym/core/game_window/_C/x64
 soulsgym/core/game_window/_C/packages
@@ -146,3 +147,4 @@ ce_tables/notes.txt
 
 # Rust build artifacts
 soulsgym/core/speedhack/rust/target/
+soulsgym/core/game_bridge/rust/target/
