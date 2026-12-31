@@ -19,9 +19,7 @@ new episode.  Alternatively, an episode ends after 3000 steps (5 minutes). Somet
 get stuck in a weird position. The time limit ensures frequent resets to aleviate this problem.
 
 Note:
-    Since we always top off the boss' HP it never enters its second phase. We support training on
-    different phases by specifying the phase on environment initialization. This phase cannot be
-    changed during runtime. We recommend training one agent for each phase instead.
+    Since we always top off the boss' HP it never enters its second phase.
 
 Warning:
     Do not attempt to launch more than one environment at once! There can only be one instance of

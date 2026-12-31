@@ -5,10 +5,6 @@ the cliff is considered an instantaneous death and is eagerly reset to avoid fal
 world. The player starts with the knight base stats and the default starting weapons without any
 upgrades. We do not allow shield blocking or two handing at this point, although this can easily
 be supported. Parrying is enabled.
-
-Note:
-    Phase 2 of the boss fight is available by setting the environment keyword argument ``phase``.
-    See :mod:`~.envs` for details.
 """
 
 from __future__ import annotations
@@ -61,21 +57,15 @@ class IudexEnv(SoulsEnv):
     HARD_RESET_INTERVAL = 900  # Reset the environment every 15 minutes
 
     def __init__(
-        self,
-        realtime: bool = False,
-        phase: int = 1,
-        random_player_pose: bool = False,
-        skip_steps: bool = False,
+        self, realtime: bool = False, random_player_pose: bool = False, skip_steps: bool = False
     ):
         """Initialize the observation and action spaces.
 
         Args:
             realtime: Run the game at normal game speed and render every tick.
-            phase: Set the boss phase. Either 1 or 2 for Iudex.
             random_player_pose: Flag to randomize the player pose on reset.
             skip_steps: Flag to skip steps while the player is disabled.
         """
-        assert phase in (1, 2)
         super().__init__(realtime=realtime, skip_steps=skip_steps)
         # The state space consists of multiple spaces. These represent:
         # 1)      Boss phase. Either 1 or 2 for Iudex
@@ -118,9 +108,7 @@ class IudexEnv(SoulsEnv):
             }
         )
         self.action_space = spaces.Discrete(len(self.game.data.actions))
-        self.phase = phase
         self._arena_init = False
-        self._phase_init = False
         self._random_player_pose = random_player_pose
         # We keep track of the last time the environment has been reset completely. After several
         # hours of gameplay, the game input starts to lag and the agent's actions are not executed
@@ -199,8 +187,6 @@ class IudexEnv(SoulsEnv):
             self._reload()
         if self._arena_setup_required():
             self._arena_setup()
-        if self._phase_setup_required():
-            self._phase_setup()
         self.game.allow_attacks = False
         self.game.allow_hits = False
         self.game.allow_moves = False
@@ -232,7 +218,6 @@ class IudexEnv(SoulsEnv):
         """Set up the required flags and reload the game."""
         self.game.iudex_flags = True
         self._arena_init = False
-        self._phase_init = False
         self.game.reload()
         self._last_hard_reset = time.time()
 
@@ -256,27 +241,6 @@ class IudexEnv(SoulsEnv):
         self.game.player_pose = self.game.data.coordinates[self.ENV_ID]["fog_wall"]
         self._enter_fog_gate()
         self._arena_init = True
-        self._phase_init = False  # When we reload, the phase is automatically reset to 1
-
-    def _phase_setup_required(self) -> bool:
-        """Check if the boss phase needs to be set up.
-
-        Returns:
-            True if the boss phase needs to be set up, else False.
-        """
-        return self.phase == 2 and not self._phase_init
-
-    def _phase_setup(self):
-        """Reduce Iudex HP to trigger phase transition and wait for completion."""
-        self.game.iudex_hp = 100
-        self.game.allow_attacks = True  # Iudex needs to attack for the transition
-        while not self.game.iudex_animation == "Attack1500":  # Wait for transition animation
-            self.game.sleep(0.1)
-        while self.game.iudex_animation == "Attack1500":  # Wait for transition animation to end
-            self.game.sleep(0.1)
-        self.game.allow_attacks = False
-        self.game.reset_boss_hp("iudex")
-        self._phase_init = True
 
     def _entity_reset(self):
         """Reset the player and boss HP and reset their poses."""
@@ -390,7 +354,6 @@ class IudexImgEnv(IudexEnv):
     def __init__(
         self,
         realtime: bool = False,
-        phase: int = 1,
         random_player_pose: bool = False,
         skip_steps: bool = False,
         resolution: tuple[int, int] = (90, 160),
@@ -399,12 +362,11 @@ class IudexImgEnv(IudexEnv):
 
         Args:
             realtime: Run the game at normal game speed and render every tick.
-            phase: Set the boss phase. Either 1 or 2 for Iudex.
             random_player_pose: Flag to randomize the player pose on reset.
             skip_steps: Flag to skip steps while the player is disabled.
             resolution: The resolution of the game image.
         """
-        super().__init__(realtime, phase, random_player_pose, skip_steps=skip_steps)
+        super().__init__(realtime, random_player_pose, skip_steps=skip_steps)
         assert len(resolution) == 2
         self.observation_space = spaces.Box(
             low=0, high=255, shape=resolution + (3,), dtype=np.uint8

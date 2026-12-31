@@ -3,10 +3,6 @@
 The player and Vordt always start from their respective start poses at full HP/SP. The player starts
 with the stats and weapons as configured in <TODO: add config>. We do not allow shield blocking or
 two handing at this point, although this can easily be supported. Parrying is enabled.
-
-Note:
-    Phase 2 of the boss fight is available by setting the environment keyword argument ``phase``.
-    See :mod:`~.envs` for details.
 """
 
 from __future__ import annotations
@@ -51,17 +47,15 @@ class VordtEnv(SoulsEnv):
     PLAYER_MAX_SP = 98
     VORDT_MAX_HP = 1328
 
-    def __init__(self, realtime: bool = False, phase: int = 1, skip_steps: bool = False):
+    def __init__(self, realtime: bool = False, skip_steps: bool = False):
         """Initialize the observation and action spaces.
 
         Args:
             realtime: Run the game at normal game speed and render every tick.
-            phase: The phase of the boss fight. Either 1 or 2 for Vordt. Defaults to 1.
             skip_steps: Flag to skip steps while the player is disabled.
         """
         super().__init__(realtime=realtime, skip_steps=skip_steps)
         self.game: DarkSoulsIII  # Type hint only
-        self.phase = phase
         pose_box_low = np.array(self.ARENA_LIM_LOW, dtype=np.float32)
         pose_box_high = np.array(self.ARENA_LIM_HIGH, dtype=np.float32)
         cam_box_low = np.array(self.ARENA_LIM_LOW[:3] + [-1, -1, -1], dtype=np.float32)
@@ -91,10 +85,7 @@ class VordtEnv(SoulsEnv):
             }
         )
         self.action_space = spaces.Discrete(len(self.game.data.actions))
-        assert phase in (1, 2)
-        self.phase = phase
         self._arena_init = False
-        self._phase_init = False
         # We keep track of the last time the environment has been reset completely. After several
         # hours of gameplay, the game input starts to lag and the agent's actions are not executed
         # properly anymore. We therefore reset the environment every 15 minutes to avoid an
@@ -174,8 +165,6 @@ class VordtEnv(SoulsEnv):
             self._reload()
         if self._arena_setup_required():
             self._arena_setup()
-        if self._phase_setup_required():
-            self._phase_setup()
         self._entity_reset()
         self._camera_reset()
         self.terminated = False
@@ -204,7 +193,6 @@ class VordtEnv(SoulsEnv):
         self.game.reload()
         self._last_hard_reset = time.time()
         self._arena_init = False
-        self._phase_init = False
 
     def _arena_setup_required(self) -> bool:
         """Check if the arena setup is required.
@@ -223,27 +211,6 @@ class VordtEnv(SoulsEnv):
         while not self.game.player_animation == "Idle":
             self.game.sleep(0.1)
         self._arena_init = True
-
-    def _phase_setup_required(self) -> bool:
-        """Check if the phase setup is required.
-
-        Returns:
-            True if the phase setup is required, False otherwise.
-        """
-        return self._phase_init
-
-    def _phase_setup(self):
-        """Trigger the phase transition."""
-        if self.phase == 2:
-            self.game.vordt_hp = 100
-            self.game.allow_attacks = True
-        while not self.game.vordt_animation == "Idle":
-            self.game.sleep(0.1)
-        while self.game.vordt_animation == "Idle":
-            self.game.sleep(0.1)
-        self.game.allow_attacks = False
-        self.game.reset_boss_hp("vordt")
-        self._phase_init = True
 
     def _entity_reset(self):
         """Reset the player and boss entities."""
