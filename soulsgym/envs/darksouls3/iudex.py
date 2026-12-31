@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from gymnasium import spaces
 
+from soulsgym.core.game_input import gamepad
 from soulsgym.envs.game_state import GameState
 from soulsgym.envs.soulsenv import SoulsEnv, SoulsEnvDemo
 from soulsgym.envs.utils import max_retries
@@ -58,7 +59,7 @@ class IudexEnv(SoulsEnv):
 
     def __init__(
         self,
-        game_speed: float = 1.0,
+        realtime: bool = False,
         phase: int = 1,
         random_player_pose: bool = False,
         skip_steps: bool = False,
@@ -66,14 +67,14 @@ class IudexEnv(SoulsEnv):
         """Initialize the observation and action spaces.
 
         Args:
-            game_speed: Determines how fast the game runs during :meth:`.SoulsEnv.step`.
+            realtime: Run the game at normal game speed and render every tick.
             phase: Set the boss phase. Either 1 or 2 for Iudex.
             random_player_pose: Flag to randomize the player pose on reset.
             skip_steps: Flag to skip steps while the player is disabled.
         """
         assert phase in (1, 2)
         # DarkSoulsIII needs to be open at this point
-        super().__init__(game_speed=game_speed, skip_steps=skip_steps)
+        super().__init__(realtime=realtime, skip_steps=skip_steps)
         # The state space consists of multiple spaces. These represent:
         # 1)      Boss phase. Either 1 or 2 for Iudex
         # 2 - 7)  Player and boss stats. In order: Player HP, player max HP, player SP, player max
@@ -200,8 +201,6 @@ class IudexEnv(SoulsEnv):
         Returns:
             A tuple of the first game state and the info dict after the reset.
         """
-        self._game_input.reset()
-        self._game_window.focus()
         if self._reload_required():
             self._reload()
         if self._arena_setup_required():
@@ -212,10 +211,8 @@ class IudexEnv(SoulsEnv):
         self.game.allow_hits = False
         self.game.allow_moves = False
         self.game.time = 0  # Reset the total play time to avoid stuck timer on 999.99h
-        self.game.game_speed = 3  # Increase game speed to speed up recovery
         self._entity_reset()
         self._camera_reset()
-        self.game.pause()
         self.terminated = False
         self.game.allow_attacks = True
         self.game.allow_hits = True
@@ -256,7 +253,6 @@ class IudexEnv(SoulsEnv):
     @max_retries(retries=5)
     def _arena_setup(self):
         """Set up the arena."""
-        self.game.game_speed = 3  # Increase game speed to speed up player actions
         # Make sure to start around the bonfire. In case the player has entered the arena on a
         # previous try, Iudex has to deaggro before the player can enter the arena again. This
         # forces us to reload. If the player is not idle, we also reload as a precaution
@@ -264,14 +260,9 @@ class IudexEnv(SoulsEnv):
         if np.linalg.norm(d_pos) > 10 or self.game.player_animation != "Idle":
             self.game.reload()
         self.game.player_pose = self.game.data.coordinates[self.ENV_ID]["fog_wall"]
-        self.game.sleep(0.2)  # Wait for the teleport to finish and the camera to settle
-        d_pos = self.game.player_pose[:3] - self.game.data.coordinates[self.ENV_ID]["fog_wall"][:3]
-        if np.linalg.norm(d_pos) > 0.1:
-            raise ResetError("Player is not standing in front of the fog wall as expected")
         self._enter_fog_gate()
         self._arena_init = True
         self._phase_init = False  # When we reload, the phase is automatically reset to 1
-        self.game.pause()
 
     def _phase_setup_required(self) -> bool:
         """Check if the boss phase needs to be set up.
@@ -285,13 +276,11 @@ class IudexEnv(SoulsEnv):
         """Reduce Iudex HP to trigger phase transition and wait for completion."""
         self.game.iudex_hp = 100
         self.game.allow_attacks = True  # Iudex needs to attack for the transition
-        self.game.game_speed = 3
         while not self.game.iudex_animation == "Attack1500":  # Wait for transition animation
             self.game.sleep(0.1)
         while self.game.iudex_animation == "Attack1500":  # Wait for transition animation to end
             self.game.sleep(0.1)
         self.game.allow_attacks = False
-        self.game.pause()
         self.game.reset_boss_hp("iudex")
         self._phase_init = True
 
@@ -309,8 +298,8 @@ class IudexEnv(SoulsEnv):
         # a unit outside the arena. This changes the player's orientation and prevents the
         # successful teleport to the initial pose. We therefore have to release lock on
         if self.game.lock_on:
-            self._game_input.single_action("lock_on", 0.005)
-        tstart = time.time()
+            self.game.step(6, gamepad(["lock_on"]))
+        ticks = 0
         while not self._entity_reset_check(player_pose):
             self.game.player_pose = player_pose
             self.game.iudex_pose = self.game.data.coordinates[self.ENV_ID]["boss_init_pose"]
@@ -318,21 +307,18 @@ class IudexEnv(SoulsEnv):
             # races lead to unexpected bugs. In that case, we completely reset the environment by
             # setting the arena_init flag to False and raising a ResetError that implicitly starts
             # the next reset attempt through the @max_retries decorator
-            if time.time() - tstart > 5:
+            if ticks > 15 * self.game.tick_rate:
                 self._arena_init = False  # Make sure the arena is reset on the next reset call
                 raise ResetError("Player or boss pose could not be reset")
-            self.game.sleep(0.01)
+            self.game.step(1)
+            ticks += 1
 
     def _camera_reset(self):
         """Reset the camera pose and lock on to the boss."""
-        self.game.game_speed = 3  # Speed up recovery
         while not self.game.lock_on:
-            self._lock_on()
-            self._game_input.update_input()
-            self.game.sleep(0.01)
-            self._game_input.reset()  # Prevent getting stuck if initial press is missed
-            if not self._game_window.focused:
-                self._game_window.focus()
+            actions = self._lock_on()
+            self.game.step(1, gamepad(actions), render=False)  # We need a button press and release
+            self.game.step(1, gamepad(actions, press=False))
 
     def _entity_reset_check(self, player_pose: np.ndarray) -> bool:
         """Check if the entity reset was successful.
@@ -363,7 +349,7 @@ class IudexEnv(SoulsEnv):
     def _enter_fog_gate(self):
         """Enter the fog gate."""
         self.game.camera_pose = self.CAM_SETUP_POSE
-        self._game_input.single_action("interact")
+        self.game.step(1, gamepad(["interact"]))
         while not self.game.player_animation == "Idle":
             self.game.sleep(0.1)
             # Clear the cache in case the player has died to prevent reading stale addresses
@@ -409,7 +395,7 @@ class IudexImgEnv(IudexEnv):
 
     def __init__(
         self,
-        game_speed: int = 1.0,
+        realtime: bool = False,
         phase: int = 1,
         random_player_pose: bool = False,
         skip_steps: bool = False,
@@ -418,13 +404,13 @@ class IudexImgEnv(IudexEnv):
         """Overwrite the observation space to use the game image.
 
         Args:
-            game_speed: Determines how fast the game runs during :meth:`.SoulsEnv.step`.
+            realtime: Run the game at normal game speed and render every tick.
             phase: Set the boss phase. Either 1 or 2 for Iudex.
             random_player_pose: Flag to randomize the player pose on reset.
             skip_steps: Flag to skip steps while the player is disabled.
             resolution: The resolution of the game image.
         """
-        super().__init__(game_speed, phase, random_player_pose, skip_steps=skip_steps)
+        super().__init__(realtime, phase, random_player_pose, skip_steps=skip_steps)
         assert len(resolution) == 2
         self.observation_space = spaces.Box(
             low=0, high=255, shape=resolution + (3,), dtype=np.uint8
@@ -454,14 +440,14 @@ class IudexEnvDemo(SoulsEnvDemo, IudexEnv):
     Covers both phases. Player and boss loose HP, and the episode does not reset.
     """
 
-    def __init__(self, game_speed: float = 1.0, random_player_pose: bool = False):
+    def __init__(self, realtime: bool = True, random_player_pose: bool = False):
         """Initialize the demo environment.
 
         Args:
-            game_speed: Determines how fast the game runs during :meth:`.SoulsEnv.step`.
+            realtime: Run the game at normal game speed and render every tick.
             random_player_pose: Flag to randomize the player pose on reset.
         """
-        super().__init__(game_speed)
+        super().__init__(realtime)
         # IudexEnv can't be called with all arguments, so we have to set it manually after __init__
         self._random_player_pose = random_player_pose
         self.phase = 1
@@ -476,9 +462,8 @@ class IudexEnvDemo(SoulsEnvDemo, IudexEnv):
         Returns:
             A tuple of the first game state and the info dict after the reset.
         """
-        self._game_input.reset()
-        self.game.reload()
-        self._is_init = False
+        self.game.pause()  # A finished demo resumes the game
+        self._reload()
         self.phase = 1
         return super().reset()
 

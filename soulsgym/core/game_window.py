@@ -1,21 +1,13 @@
-"""The ``GameWindow`` captures the game screen and controls window focus using `pixel_forge`_.
+"""The ``GameWindow`` captures the game screen using `pixel_forge`_.
 
 .. _pixel_forge: https://github.com/amacati/pixel_forge
 """
 
-import time
 from typing import Callable
 
 import cv2
 import numpy as np
 from pixel_forge import Capture, Window
-
-from soulsgym.core.platform import SYSTEM, System
-
-if SYSTEM is System.WINDOWS:
-    import win32api
-    import win32con
-    import win32gui
 
 
 class GameWindow:
@@ -76,15 +68,6 @@ class GameWindow:
         self.img_height, self.img_width = resolution
 
     @property
-    def focused(self) -> bool:
-        """Check if the game window is currently focused.
-
-        Returns:
-            True if the game window is currently focused, False otherwise.
-        """
-        return self._window.focused
-
-    @property
     def img(self) -> np.ndarray:
         """The latest processed game screenshot.
 
@@ -101,17 +84,6 @@ class GameWindow:
             The raw image.
         """
         return self.capture.frame()[..., :3]
-
-    def focus(self):
-        """Shift the application focus to the game application."""
-        self._window.focus()
-        if SYSTEM is System.WINDOWS:  # TODO: Check if we really need this
-            # Click into the window so the game grabs the mouse input.
-            time.sleep(0.1)
-            hwnd = win32gui.FindWindow(None, self.window_ids[self.game_id])
-            left, top, _, _ = win32gui.GetWindowRect(hwnd)
-            win32api.SetCursorPos((left + 100, top + 100))
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, left + 100, top + 5, 0, 0)
 
     def close(self):
         """Close the game window capture."""

@@ -9,18 +9,23 @@ Note:
     :meth:`.Game.clear_cache` and :meth:`.GameMemory.clear_cache` for more information.
 
 Warning:
-    Writing into the process memory is not guaranteed to be "stable". Race conditions with the main
-    game loop *will* occur and overwrite values. Coordinates are most affected by this.
+    While the game runs freely, race conditions with the main game loop *will* occur and overwrite
+    values. Coordinates are most affected by this. Pause the game with :meth:`.Game.pause` for
+    reliable writes.
 """
 
+import math
+import time
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cached_property
+from typing import Generator
 
-from soulsgym.core import platform
-from soulsgym.core.game_input import GameInput
+from soulsgym.core.game_bridge import GameBridge, Gamepad
 from soulsgym.core.game_memory import GameMemory
 from soulsgym.core.game_window import GameWindow
-from soulsgym.core.speedhack import SpeedHackConnector
+from soulsgym.core.launcher import launch_game
 from soulsgym.core.static import (
     actions,
     address_base_patterns,
@@ -30,11 +35,10 @@ from soulsgym.core.static import (
     boss_animations,
     coordinates,
     critical_player_animations,
-    keybindings,
-    keymap,
     player_animations,
     player_stats,
 )
+from soulsgym.core.utils import get_pid
 
 
 @dataclass
@@ -44,8 +48,6 @@ class StaticGameData:
     Only loads the static data required for the specific game to not clutter the game interface.
     """
 
-    keybindings: dict
-    keymap: dict
     actions: dict
     coordinates: dict
     player_animations: dict
@@ -63,8 +65,6 @@ class StaticGameData:
         Args:
             game_id: The game ID.
         """
-        self.keybindings = keybindings[game_id]
-        self.keymap = keymap[game_id]
         self.actions = actions[game_id]
         self.coordinates = coordinates[game_id]
         self.player_animations = player_animations[game_id]
@@ -83,26 +83,81 @@ class Game(ABC):
     The game interface exposes the game properties as class properties and methods. Almost all
     properties and methods write directly into the game memory. The only exception is the
     :attr:`~.Game.camera_pose`. We haven't found a method to directly manipulate the camera pose
-    and instead use a ``GameInput`` instance to manually control the camera with keystrokes.
+    and instead turn the camera with the virtual gamepad.
+
+    The game runs freely until :meth:`.Game.pause`. While paused, it only advances through
+    :meth:`.Game.step`, and ignores mouse, keyboard and window focus.
     """
 
+    tick_rate = 60  # Ticks per second of game time
+
     def __init__(self):
-        """Bring the game up and connect all interfaces.
-
-        Launches the game if it is not running, then builds the memory, window, input and speed hack
-        interfaces.
-
-        Note:
-            We can only launch the game on Linux. On Windows the game must already be running.
-        """
+        """Launch the game if it is not running and connect to it."""
         super().__init__()
         self.data = StaticGameData(self.game_id)
-        platform.boot(self.app_id, self.process_name)
+        self.realtime = False
+        self._next_tick = 0.0  # Wall clock time of the next realtime tick
+        try:
+            get_pid(self.process_name)
+        except RuntimeError:
+            launch_game(self.app_id)
+        self._bridge = GameBridge()
         self.mem = GameMemory(self.game_id, self.process_name)
         self.mem.clear_cache()  # If the singleton already exists, clear the cache
-        self._game_window = GameWindow(self.game_id)
-        self._game_input = GameInput(self.game_id)  # Necessary for camera control etc
-        self._speed_hack_connector = SpeedHackConnector(self.process_name)
+
+    @cached_property
+    def _game_window(self) -> GameWindow:
+        """The screen capture. Starts on first use, because it needs an open game window."""
+        return GameWindow(self.game_id)
+
+    def pause(self):
+        """Pause the game.
+
+        A paused game advances through :meth:`.Game.step`.
+        """
+        self._bridge.step_mode = True
+
+    def resume(self):
+        """Resume the game without stepping."""
+        self._bridge.step_mode = False
+
+    @contextmanager
+    def _paused(self) -> Generator[None]:
+        """Pause the game within the context, and let it run again if it ran before."""
+        step_mode = self._bridge.step_mode
+        self.pause()
+        try:
+            yield
+        finally:
+            self._bridge.step_mode = step_mode
+
+    def step(self, ticks: int, gamepad: Gamepad = Gamepad(), render: bool = True):
+        """Advance the paused game by exactly ``ticks`` ticks.
+
+        Args:
+            ticks: Number of ticks to run.
+            gamepad: The gamepad state during these ticks.
+            render: Whether to render the last tick. Realtime mode always renders every tick.
+        """
+        assert self._bridge.step_mode, "The game must be paused to step it"
+        if not self.realtime:
+            self._bridge.step(ticks, gamepad, render)
+            return
+        for _ in range(ticks):
+            time.sleep(max(0.0, self._next_tick - time.monotonic()))
+            self._next_tick = time.monotonic() + 1 / self.tick_rate
+            self._bridge.step(1, gamepad)
+
+    def sleep(self, t: float):
+        """Continue the game for a specified time.
+
+        Args:
+            t: Game time in seconds. A paused game rounds it up to full ticks.
+        """
+        if self._bridge.step_mode:
+            self.step(math.ceil(t * self.tick_rate))
+            return
+        time.sleep(t)
 
     @property
     @abstractmethod

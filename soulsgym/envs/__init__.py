@@ -28,10 +28,8 @@ Warning:
     Dark Souls III. Multiple ``soulsgym`` environments would conflict with each other by
     reading and writing to the same game instance!
 
-During training ``soulsgym`` uses the Windows API for Python to control the player with keystrokes.
-This has two consequences: First, the user should refrain from pressing any buttons during
-training as this would result in player actions that are not controlled by the gym. Second, the game
-window has to remain focussed at all times for the game to register the keystrokes.
+During training ``soulsgym`` controls the player through a virtual gamepad. The game window does not
+need focus, and the game ignores your mouse and keyboard until the environment is closed.
 
 Warning:
     Do **not** interact with your game in any way during training.

@@ -6,7 +6,7 @@ import soulsgym  # noqa: F401
 
 
 def main(env: str = "SoulsGymIudex-v0"):
-    env = gymnasium.make(env, game_speed=3., random_player_pose=True)
+    env = gymnasium.make(env, random_player_pose=True)
     try:
         start = datetime.datetime.now()
         while True:

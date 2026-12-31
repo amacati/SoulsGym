@@ -17,8 +17,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import gymnasium
 import numpy as np
 
-from soulsgym.core.game_input import GameInput
-from soulsgym.core.game_window import GameWindow
+from soulsgym.core.game_input import gamepad
 from soulsgym.core.utils import wrap_to_pi
 from soulsgym.exception import GameStateError, InvalidPlayerStateError, ResetNeeded
 from soulsgym.games import game_factory
@@ -32,13 +31,13 @@ logger = logging.getLogger(__name__)
 class SoulsEnv(gymnasium.Env, ABC):
     """Abstract base class for ``soulsgym`` environments.
 
-    Each ``SoulsEnv`` initializes a :class:`.GameInput`, a :class:`.GameWindow`, a :class:`.Game`
-    interface and a :class:`.Logger` to read from and to the game. During an episode the game is
-    paused per default. At each :meth:`.SoulsEnv.step` call the environment applies the current
-    input if valid (see :meth:`.SoulsEnv._apply_action` for details). It then unpauses the game,
-    waits for ``step_size`` seconds and pauses again. During that time, the game runs with a speed
-    multiplier defined by ``game_speed``. The new game state is logged and processed to update the
-    internal game state. The environment tries to detect and recover from any unexpected errors.
+    Each ``SoulsEnv`` initializes a :class:`.Game` interface to read from and write to the game. The
+    game is paused between steps. Each :meth:`.SoulsEnv.step` advances the game by ``step_size``
+    seconds of game time while the controller performs the chosen action if it is valid (see
+    :meth:`.SoulsEnv.current_valid_actions`). Steps run as fast as the game can simulate and render
+    only their last tick, or at normal game speed in ``realtime`` mode. The new game state is
+    processed to update the internal game state. The environment tries to detect and recover from
+    any unexpected errors.
 
     To solve any camera control issues we lock on to the boss at all times. For exceptions see
     :meth:`.SoulsEnv._lock_on`.
@@ -50,11 +49,6 @@ class SoulsEnv(gymnasium.Env, ABC):
 
     Warning:
         The target game has to be running at the initialization of :class:`SoulsEnv`.
-
-    Warning:
-        Setting ``game_speed`` too high might result in unstable behaviour. The maximal value is
-        determined by hardware factors. We strongly recommend to stick to values in the range of
-        [1, 3].
     """
 
     metadata = {"render_modes": []}
@@ -65,29 +59,23 @@ class SoulsEnv(gymnasium.Env, ABC):
     ARENA_LIM_LOW: ClassVar[list[float]]
     ARENA_LIM_HIGH: ClassVar[list[float]]
 
-    def __init__(self, game_speed: float = 1.0, skip_steps: bool = False):
-        """Initialize the game managers, load the environment config and set the game properties.
+    def __init__(self, realtime: bool = False, skip_steps: bool = False):
+        """Initialize the game interface, load the environment config and set the game properties.
 
         Args:
-            game_speed: Determines how fast the game runs during :meth:`.SoulsEnv.step`.
+            realtime: Run the game at normal game speed and render every tick.
             skip_steps: Flag to skip steps while the player is disabled.
         """
         super().__init__()
-        assert game_speed > 0, "Game speed must be positive!"
-        # Initialize game managers
         self.game = game_factory(self.game_id)
-        self._game_input = GameInput(self.game_id, game_speed=game_speed)
-        self._game_window = GameWindow(self.game_id)
+        self.game.realtime = realtime
         # Check if the player has loaded into the game
         if not self.game.is_ingame:
             logger.error("Player is not loaded into the game")
             raise GameStateError("Player is not loaded into the game")
+        self.game.pause()
         # Initialize helper variables
-        self._game_speed = game_speed
         self._game_state: GameState = None
-        self._last_player_animation_time = 0
-        self._last_boss_animation_time = 0
-        self._lock_on_timer = 0  # Steps until "lock on" press is allowed
         self._is_init = False
         self.terminated = False
         self._skip_steps = skip_steps  # Flag to allow stepping while only one action is valid
@@ -166,13 +154,7 @@ class SoulsEnv(gymnasium.Env, ABC):
         return self.obs, reward, self.terminated, False, self.info
 
     def close(self):
-        """Unpause the game, reset altered game properties and reload.
-
-        Note:
-            Does not wait for reload to complete.
-        """
-        self.game.resume()
-        self._game_input.reset()
+        """Reset altered game properties, reload and resume the game."""
         # Restore game parameter defaults
         self.game.lock_on_bonus_range = 0
         self.game.los_lock_on_deactivate_time = 2
@@ -181,11 +163,17 @@ class SoulsEnv(gymnasium.Env, ABC):
         self.game.allow_hits = True
         self.game.allow_deaths = True
         self.game.allow_weapon_durability_dmg = True
-        self.game.player_hp = 0  # Kill player to force game reload. Don't wait for completion
+        self.game.reload()
+        self.game.resume()
         logger.debug("SoulsEnv close successful")
 
     def current_valid_actions(self) -> list[int]:
         """Get the set of currently valid actions.
+
+        We have to ensure actions are only performed when possible. Since we do not have access to
+        the disabled game flags for the player we measure the duration of the current animation and
+        compare that to the experimentally determined timeframe for this animation during which the
+        player is disabled.
 
         Returns:
             An array of integers containing the currently allowed actions.
@@ -244,88 +232,30 @@ class SoulsEnv(gymnasium.Env, ABC):
         self.game.allow_hits = True
         self.game.allow_deaths = False
         self.game.allow_weapon_durability_dmg = False  # Weapons mustn't break during long sessions
-        self.game.resume()
-
-    def _apply_action(self, action: int):
-        """Apply an action to the environment.
-
-        If the player is currently in an animation where he is disabled we omit all actions. The
-        game queues actions and performs them as soon as the player is able to move. If an agent
-        takes action 1 during the first step while being disabled, action 1 might be executed during
-        the next step even though the agent has chosen action 2. In particular, roll and hit
-        commands overwrite any normal movement. As long as we can't clear this queue we have to
-        ensure actions are only performed when possible. Since we do not have access to the disabled
-        game flags for the player we measure the duration of the current animation and compare that
-        to the experimentally determined timeframe for this animation during which the player is
-        disabled.
-
-        Args:
-            action: The action that is applied during this step.
-        """
-        if action in self.current_valid_actions():
-            self._game_input.add_actions(self.game.data.actions[action])
-        # We always call the update because it includes actions added by _lock_on for camera control
-        # If no action was queued, the update is equivalent to a reset.
-        self._game_input.update_input()
 
     def _step(self, action: int):
         """Perform the actual step ingame.
 
-        Unpauses the game, takes 0.01s substeps ingame, checks if the step size is already reached,
-        times animations, handles critical events, updates the internal state and resets the player
-        and boss HP. Once the ``step_size`` length has been reached the game gets paused again and
-        step postprocessing begins.
+        We omit actions that are currently invalid. If the player is disabled, the game queues
+        actions and performs them as soon as the player is able to move. If an agent takes action 1
+        during the first step while being disabled, it might be executed the next step even though
+        the agent has chosen action 2 for the next step. In particular, roll and hit commands
+        overwrite any normal movement.
 
         Args:
             action: The action that is applied during this step.
         """
-        self.game.game_speed = self._game_speed
-        t_start = self.game.time
-        previous_player_animation = self._game_state.player_animation
-        previous_boss_animation = self._game_state.boss_animation
-        boss_animation_start = t_start
-        player_animation_start = t_start
-        # Needs to be called AFTER resume game to apply roll/hits. Since roll and hit actions have
-        # a blocking sleep call, we also begin the timing of animations before applying the action
-        # so that this sleep is accounted for in the total step time.
-        self._apply_action(action)
-        # Offset of 0.01s to account for processing time of the loop
-        t_loop = self.game.time
-        while self.game.timed(self.game.time, t_start) < (max(self.step_size - 0.01, 1e-4)):
-            boss_animation = getattr(self.game, self.ENV_ID + "_animation")
-            if boss_animation != previous_boss_animation:
-                boss_animation_start = self.game.time
-                previous_boss_animation = boss_animation
-            player_animation = self.game.player_animation
-            if player_animation != previous_player_animation:
-                player_animation_start = self.game.time
-                previous_player_animation = player_animation
-            t_loop = self.game.time
-            # Theoretically limits the loop to 1000 iterations / step. Effectively reduces the loop
-            # to a few iterations as context switching allows the CPU to schedule other processes.
-            # Disabled for now to increase loop timing precision
-            # time.sleep(self.step_size / 1000.)
-        self.game.pause()
-        t_end = self.game.time
+        actions = self.game.data.actions[action] if action in self.current_valid_actions() else []
+        actions = actions + self._lock_on()
+        ticks = round(self.step_size * self.game.tick_rate)
+        # Press buttons for a single tick. Rolls only start once the button is released
+        self.game.step(1, gamepad(actions), render=False)
+        self.game.step(ticks - 1, gamepad(actions, press=False))
         game_state = self.game_state()
-        # The animations might change between the last loop iteration and the game_state snapshot.
-        # We therefore have to check one last time and update the animation durations accordingly
-        if game_state.boss_animation != previous_boss_animation:
-            boss_animation_start = t_loop
-        if game_state.player_animation != previous_player_animation:
-            player_animation_start = t_loop
-        player_animation_td = self.game.timed(t_end, player_animation_start)
-        boss_animation_td = self.game.timed(t_end, boss_animation_start)
-        # During grab attacks, the lock cannot be established
-        if not game_state.lock_on and game_state.player_animation not in ("ThrowAtk", "ThrowDef"):
-            logger.debug("_step_check: Missing lock on detected")
-            self._lock_on()
-        else:
-            self._lock_on_timer = 0
         if not self._step_check(game_state):
             self._handle_critical_game_state(game_state)
             return
-        self._update_game_state(game_state, player_animation_td, boss_animation_td)
+        self._update_game_state(game_state)
         self._step_hook()
 
     def _step_hook(self):
@@ -372,15 +302,11 @@ class SoulsEnv(gymnasium.Env, ABC):
             logger.warning(f"_step: Unknown boss animation {game_state.boss_animation}")
         return True
 
-    def _update_game_state(
-        self, game_state: GameState, player_animation_td: float, boss_animation_td: float
-    ):
+    def _update_game_state(self, game_state: GameState):
         """Update the internal game state.
 
         Args:
             game_state: The current game state.
-            player_animation_td: Player animation time difference for the animation duration update.
-            boss_animation_td: Boss animation time difference for the animation duration update.
 
         Raises:
             ResetNeeded: Tried to update before resetting the environment first.
@@ -388,22 +314,9 @@ class SoulsEnv(gymnasium.Env, ABC):
         if self._game_state is None or self.terminated:
             logger.error("_update_game_state: SoulsEnv.step() called before reset")
             raise ResetNeeded("SoulsEnv.step() called before reset")
-        # Save animation duration and HP
-        if game_state.player_animation == self._game_state.player_animation:
-            player_animation_duration = self._game_state.player_animation_duration
-            player_animation_duration += player_animation_td
-        else:
-            player_animation_duration = player_animation_td
-        if game_state.boss_animation == self._game_state.boss_animation:
-            boss_animation_duration = self._game_state.boss_animation_duration
-            boss_animation_duration += boss_animation_td
-        else:
-            boss_animation_duration = boss_animation_td
+        self._update_animation_durations(game_state)
         player_hp, boss_hp = self._game_state.player_hp, self._game_state.boss_hp
-        # Update animation count and HP
         self._game_state = game_state
-        self._game_state.player_animation_duration = player_animation_duration
-        self._game_state.boss_animation_duration = boss_animation_duration
         self._game_state.player_hp -= game_state.player_max_hp - player_hp
         self._game_state.boss_hp -= game_state.boss_max_hp - boss_hp
         if self._game_state.player_hp < 0:
@@ -411,6 +324,14 @@ class SoulsEnv(gymnasium.Env, ABC):
         if self._game_state.boss_hp < 0:
             self._game_state.boss_hp = 0
         self.terminated = self._game_state.player_hp == 0 or self._game_state.boss_hp == 0
+
+    def _update_animation_durations(self, game_state: GameState):
+        """Count how long the current animations have been running, in full steps."""
+        game_state.player_animation_duration = game_state.boss_animation_duration = self.step_size
+        if game_state.player_animation == self._game_state.player_animation:
+            game_state.player_animation_duration += self._game_state.player_animation_duration
+        if game_state.boss_animation == self._game_state.boss_animation:
+            game_state.boss_animation_duration += self._game_state.boss_animation_duration
 
     def _handle_critical_game_state(self, game_state: GameState):
         """Handle critical game states.
@@ -421,16 +342,16 @@ class SoulsEnv(gymnasium.Env, ABC):
         # Player is falling. Set player log HP to 0 and eagerly reset to prevent reload
         if game_state.player_pose[2] < self.ARENA_LIM_LOW[2]:
             game_state.player_hp = 0
-            self._update_game_state(game_state, self.step_size, self.step_size)
+            self._update_game_state(game_state)
             self.game.reset_player_hp()
             self.game.reset_boss_hp(self.ENV_ID)
             self.game.player_pose = self.game.data.coordinates[self.ENV_ID]["player_init_pose"]
         if game_state.player_animation in self.game.data.critical_player_animations:
             game_state.player_hp = 0
-            self._update_game_state(game_state, self.step_size, self.step_size)
+            self._update_game_state(game_state)
 
-    def _lock_on(self, target_pose: np.ndarray | None = None):
-        """Reestablish lock on by orienting the camera towards the boss and pressing lock on.
+    def _lock_on(self, target_pose: np.ndarray | None = None) -> list[str]:
+        """Compute the actions that turn the camera towards the boss and press lock on.
 
         If the optional target pose is given, the camera is instead oriented towards the coordinates
         of the target pose. If the lock on attempt fails the camera is still oriented towards the
@@ -440,37 +361,30 @@ class SoulsEnv(gymnasium.Env, ABC):
             Lock on is disabled during the *ThrowAtk* and *ThrowDef* player animations because it is
             disabled on the game side for these animations.
 
-        Warning:
-            Lock on actions are only queued for execution on the subsequent environment step. Since
-            the game is paused during :meth:`.SoulsEnv._lock_on`, we cannot restore the lock
-            immediately as the camera does not move.
-
         Args:
             target_pose: The target pose towards which the camera should be oriented from its
                 current position.
+
+        Returns:
+            The actions for the next step. Empty if the player is already locked on.
         """
-        # During grab attacks, the lock cannot be established
-        if self.game.player_animation not in ("ThrowAtk", "ThrowDef"):
-            # Additional safeguard to make sure the player is currently not locked on
-            if not self.game.lock_on:
-                cpose = self.game.camera_pose
-                if target_pose is None:
-                    target_pose = getattr(self.game, self.ENV_ID + "_pose") - self.game.player_pose
-                normal = target_pose[:3] / np.linalg.norm(target_pose[:3])
-                if np.dot(cpose[3:], normal) > 0.8 and self._lock_on_timer <= 0:
-                    # Lock on is established on "button down", so we press once per 3 steps to make
-                    # sure we don't get stuck after one bad press
-                    self._game_input.add_action("lock_on")
-                    self._lock_on_timer = 3
-                    return
-                self._lock_on_timer -= 1
-                dz = cpose[5] - normal[2]  # Camera pose is [x, y, z, nx, ny, nz], we need nz
-                normal_angle = np.arctan2(*normal[:2])
-                d_angle = wrap_to_pi(np.arctan2(cpose[3], cpose[4]) - normal_angle)
-                if abs(dz) > 0.3:
-                    self._game_input.add_action("cameradown" if dz > 0 else "cameraup")
-                if abs(d_angle) > 0.3:
-                    self._game_input.add_action("cameraleft" if d_angle > 0 else "cameraright")
+        if self.game.lock_on or self.game.player_animation in ("ThrowAtk", "ThrowDef"):
+            return []
+        cpose = self.game.camera_pose
+        if target_pose is None:
+            target_pose = getattr(self.game, self.ENV_ID + "_pose") - self.game.player_pose
+        normal = target_pose[:3] / np.linalg.norm(target_pose[:3])
+        if np.dot(cpose[3:], normal) > 0.8:
+            return ["lock_on"]
+        dz = cpose[5] - normal[2]  # Camera pose is [x, y, z, nx, ny, nz], we need nz
+        normal_angle = np.arctan2(*normal[:2])
+        d_angle = wrap_to_pi(np.arctan2(cpose[3], cpose[4]) - normal_angle)
+        actions = []
+        if abs(dz) > 0.3:
+            actions.append("cameradown" if dz > 0 else "cameraup")
+        if abs(d_angle) > 0.3:
+            actions.append("cameraleft" if d_angle > 0 else "cameraright")
+        return actions
 
 
 class SoulsEnvDemo(SoulsEnv):
@@ -481,29 +395,20 @@ class SoulsEnvDemo(SoulsEnv):
     or the boss has been defeated.
     """
 
-    def __init__(self, game_speed: float = 1.0):
+    def __init__(self, realtime: bool = True):
         """Initialize the demo environment.
 
         Args:
-            game_speed: Determines how fast the game runs during :meth:`.SoulsEnv.step`.
+            realtime: Run the game at normal game speed and render every tick.
         """
-        super().__init__(game_speed)
+        super().__init__(realtime)
 
-    def _update_game_state(
-        self, game_state: GameState, player_animation_td: float, boss_animation_td: float
-    ):
+    def _update_game_state(self, game_state: GameState):
         if self._game_state is None or self.terminated:
             logger.error("_update_game_state: SoulsEnv.step() called before reset")
             raise ResetNeeded("SoulsEnv.step() called before reset")
-        # If the animation has not changed, add the previous duration to the time delta
-        if game_state.player_animation == self._game_state.player_animation:
-            player_animation_td += self._game_state.player_animation_duration
-        if game_state.boss_animation == self._game_state.boss_animation:
-            boss_animation_td += self._game_state.boss_animation_duration
-        # Update animation count and HP
+        self._update_animation_durations(game_state)
         self._game_state = game_state
-        self._game_state.player_animation_duration = player_animation_td
-        self._game_state.boss_animation_duration = boss_animation_td
         if self._game_state.player_hp < 0:
             self._game_state.player_hp = 0
         if self._game_state.boss_hp < 0:

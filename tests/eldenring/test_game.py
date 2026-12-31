@@ -48,7 +48,6 @@ game_attributes = {"player_hp": {"type": int, ">": 0},
                    "allow_weapon_durability_dmg": {"type": bool},
                    "lock_on": {"type": bool},
                    "time": {"type": int, ">=": 0},
-                   "game_speed": {"type": float, ">=": 0},
                    "gravity": {"type": bool},
                    "img": {"type": np.ndarray, "shape": (90, 160, 3)}
                    }

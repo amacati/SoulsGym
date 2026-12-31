@@ -2,11 +2,11 @@
 
 import logging
 import struct
-import time
 from typing import Any
 
 import numpy as np
 
+from soulsgym.core.game_input import gamepad
 from soulsgym.core.utils import wrap_to_pi
 from soulsgym.exception import MemoryReadError
 from soulsgym.games import Game
@@ -22,20 +22,13 @@ class EldenRing(Game):
     app_id = 1245620
 
     def __init__(self):
-        """Initialize the EldenRing game interface and set the game speed to normal."""
+        """Launch Elden Ring if it is not running and connect to it."""
         super().__init__()
         self._game_flags = {}  # Cache game flags to restore them after a game reload
-        self._game_speed = 1.0
-        self.game_speed = 1.0
 
     @property
     def img(self) -> np.ndarray:
-        """Get the current game image as numpy array.
-
-        Warning:
-            If the game was paused (i.e. ``game_speed = 0``) before the current ```Game`` instance
-            has been created, this method won't return. The game needs to be unpaused at least once
-            before invoking this method.
+        """Get the last rendered game image as numpy array.
 
         Images have a shape of [90, 160, 3] with RGB channels.
         """
@@ -268,7 +261,6 @@ class EldenRing(Game):
     @camera_pose.setter
     def camera_pose(self, normal: list[float]):
         assert len(normal) == 3, "Normal vector must have 3 elements"
-        assert self.game_speed > 0, "Camera cannot move while the game is paused"
         normal = np.array(normal, dtype=np.float64)
         normal /= np.linalg.norm(normal)
         normal_angle = np.arctan2(*normal[:2])
@@ -279,20 +271,18 @@ class EldenRing(Game):
         # If lock on is already established and target is out of tolerances, the cam can't move. We
         # limit camera rotations to 50 actions to not run into an infinite loop where the camera
         # tries to move but can't because lock on prevents it from actually moving
-        while (abs(dz) > 0.1 or abs(d_angle) > 0.1) and t < 50:
-            if abs(dz) > 0.1:
-                self._game_input.add_action("cameradown" if dz > 0 else "cameraup")
-            if abs(d_angle) > 0.1:
-                self._game_input.add_action("cameraleft" if d_angle > 0 else "cameraright")
-            self._game_input.update_input()
-            time.sleep(0.01)
-            cpose = self.camera_pose
-            dz = cpose[5] - normal[2]
-            d_angle = wrap_to_pi(np.arctan2(cpose[3], cpose[4]) - normal_angle)
-            t += 1
-            # Sometimes the initial cam key presses get "lost" and the cam does not move while the
-            # buttons remain pressed. Resetting the game input on each iteration avoids this issue
-            self._game_input.reset()
+        with self._paused():
+            while (abs(dz) > 0.1 or abs(d_angle) > 0.1) and t < 50:
+                actions = []
+                if abs(dz) > 0.1:
+                    actions.append("cameradown" if dz > 0 else "cameraup")
+                if abs(d_angle) > 0.1:
+                    actions.append("cameraleft" if d_angle > 0 else "cameraright")
+                self.step(1, gamepad(actions))
+                cpose = self.camera_pose
+                dz = cpose[5] - normal[2]
+                d_angle = wrap_to_pi(np.arctan2(cpose[3], cpose[4]) - normal_angle)
+                t += 1
 
     @property
     def is_ingame(self) -> bool:
@@ -369,8 +359,6 @@ class EldenRing(Game):
         raise NotImplementedError("Respawn animations need to be checked!")
         # self.player_hp = 0
         # self._save_game_flags()
-        # if self.game_speed == 0:
-        #    self.resume()  # For safety, player might never change animation otherwise
         # self.clear_cache()
         # self.sleep(0.5)  # Give the game time to register player death and change animation
         # while True:
@@ -392,9 +380,6 @@ class EldenRing(Game):
 
         Measured as the current game save play time in milliseconds.
 
-        Note:
-            Also increases when global game speed is set to 0, but should not increase during lags.
-
         Warning:
             Possibly overflows after 1193h of play time.
 
@@ -407,69 +392,3 @@ class EldenRing(Game):
     def time(self, val: int):
         assert isinstance(val, int)
         self.mem.write_record(self.data.addresses["Time"], val)
-
-    @staticmethod
-    def timed(tend: int, tstart: int) -> float:
-        """Safe game time difference function.
-
-        If time has overflowed, uses 0 as best guess for tstart. Divides by 1000 to get the time
-        difference in seconds.
-
-        Args:
-            tend: End time.
-            tstart: Start time.
-
-        Returns:
-            The time difference.
-        """
-        return (tend - tstart) / 1000 if tend >= tstart else tend / 1000
-
-    def sleep(self, t: float):
-        """Custom sleep function.
-
-        Guarantees the specified time has passed in ingame time.
-
-        Args:
-            t: Time interval in seconds.
-        """
-        assert t > 0
-        assert self.game_speed > 0, "Game can't be paused during sleeps"
-        # We save the start time and use nonbusy python sleeps while t has not been reached
-        tstart, td = self.time, t
-        while True:
-            time.sleep(td / self.game_speed)
-            tcurr = self.time
-            if self.timed(tcurr, tstart) > t:
-                break
-            # 1e-3 / game_speed is the min waiting interval
-            td = max(t - self.timed(tcurr, tstart), 1e-3) / self.game_speed
-
-    @property
-    def game_speed(self) -> float:
-        """The game loop speed.
-
-        Note:
-            Setting this value to 0 will effectively pause the game. Default speed is 1.
-
-        Warning:
-            The process slows down with game speeds lower than 1. Values close to 0 may cause
-            windows to assume the process has frozen.
-
-        Warning:
-            Values significantly higher than 1 (e.g. 5+) may not be achievable for the game loop.
-            This is probably dependant on the available hardware.
-
-        Returns:
-            The game loop speed.
-
-        Raises:
-            ValueError: The game speed was set to negative values.
-        """
-        return self._game_speed
-
-    @game_speed.setter
-    def game_speed(self, value: float):
-        if value < 0:
-            raise ValueError("Attempting to set a negative game speed")
-        self._speed_hack_connector.update_game_speed(value)
-        self._game_speed = value

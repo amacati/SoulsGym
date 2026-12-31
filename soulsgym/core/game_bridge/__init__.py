@@ -12,6 +12,6 @@ Note:
 See :mod:`soulsgym.core.game_bridge.game_bridge` for details.
 """
 
-from soulsgym.core.game_bridge.game_bridge import GameBridge, Gamepad
+from soulsgym.core.game_bridge.game_bridge import Button, GameBridge, Gamepad
 
-__all__ = ["GameBridge", "Gamepad"]
+__all__ = ["Button", "GameBridge", "Gamepad"]

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 import struct
-import time
 from typing import Any
 
 import numpy as np
 
+from soulsgym.core.game_input import gamepad
 from soulsgym.core.utils import wrap_to_pi
 from soulsgym.exception import MemoryReadError
 from soulsgym.games import Game
@@ -24,20 +24,13 @@ class DarkSoulsIII(Game):
     app_id = 374320
 
     def __init__(self):
-        """Initialize the Dark Souls III game interface and set the game speed to normal."""
+        """Launch Dark Souls III if it is not running and connect to it."""
         super().__init__()
         self._game_flags = {}  # Cache game flags to restore them after a game reload
-        self._game_speed = 1.0
-        self.game_speed = 1.0
 
     @property
     def img(self) -> np.ndarray:
-        """Get the current game image as numpy array.
-
-        Warning:
-            If the game was paused (i.e. ``game_speed = 0``) before the current ```Game`` instance
-            has been created, this method won't return. The game needs to be unpaused at least once
-            before invoking this method.
+        """Get the last rendered game image as numpy array.
 
         Images have a shape of [90, 160, 3] with RGB channels.
         """
@@ -470,8 +463,6 @@ class DarkSoulsIII(Game):
 
         @boss_pose.setter
         def boss_pose(self: DarkSoulsIII, coordinates: tuple[float]):
-            game_speed = self.game_speed
-            self.pause()
             x_addr = self.mem.resolve_record(self.data.addresses[boss_id + "PoseX"])
             a_addr = self.mem.resolve_record(self.data.addresses[boss_id + "PoseA"])
             # Swap y and z order because the game's coordinates are stored as xzy
@@ -479,7 +470,6 @@ class DarkSoulsIII(Game):
             # We apply the same strategy as in the player pose property to minimize data races
             self.mem.write_bytes(x_addr, xzy)
             self.mem.write_float(a_addr, coordinates[3])
-            self.game_speed = game_speed
 
         return boss_pose
 
@@ -654,7 +644,6 @@ class DarkSoulsIII(Game):
     @camera_pose.setter
     def camera_pose(self, normal: tuple[float]):
         assert len(normal) == 3, "Normal vector must have 3 elements"
-        assert self.game_speed > 0, "Camera cannot move while the game is paused"
         normal = np.array(normal, dtype=np.float64)
         normal /= np.linalg.norm(normal)
         normal_angle = np.arctan2(*normal[:2])
@@ -665,20 +654,18 @@ class DarkSoulsIII(Game):
         # If lock on is already established and target is out of tolerances, the cam can't move. We
         # limit camera rotations to 50 actions to not run into an infinite loop where the camera
         # tries to move but can't because lock on prevents it from actually moving
-        while (abs(dz) > 0.05 or abs(d_angle) > 0.05) and t < 50:
-            if abs(dz) > 0.05:
-                self._game_input.add_action("cameradown" if dz > 0 else "cameraup")
-            if abs(d_angle) > 0.05:
-                self._game_input.add_action("cameraleft" if d_angle > 0 else "cameraright")
-            self._game_input.update_input()
-            time.sleep(0.02)
-            cpose = self.camera_pose
-            dz = cpose[5] - normal[2]
-            d_angle = wrap_to_pi(np.arctan2(cpose[3], cpose[4]) - normal_angle)
-            t += 1
-            # Sometimes the initial cam key presses get "lost" and the cam does not move while the
-            # buttons remain pressed. Resetting the game input on each iteration avoids this issue
-            self._game_input.reset()
+        with self._paused():
+            while (abs(dz) > 0.05 or abs(d_angle) > 0.05) and t < 50:
+                actions = []
+                if abs(dz) > 0.05:
+                    actions.append("cameradown" if dz > 0 else "cameraup")
+                if abs(d_angle) > 0.05:
+                    actions.append("cameraleft" if d_angle > 0 else "cameraright")
+                self.step(1, gamepad(actions))
+                cpose = self.camera_pose
+                dz = cpose[5] - normal[2]
+                d_angle = wrap_to_pi(np.arctan2(cpose[3], cpose[4]) - normal_angle)
+                t += 1
 
     @property
     def last_bonfire(self) -> str:
@@ -763,24 +750,23 @@ class DarkSoulsIII(Game):
 
     def reload(self):
         """Kill the player, clear the address cache and wait for the player to respawn."""
-        self.player_hp = 0
-        self._save_game_flags()
-        if self.game_speed == 0:
-            self.resume()  # For safety, player might never change animation otherwise
-        self.clear_cache()
-        self.sleep(0.5)  # Give the game time to register player death and change animation
-        while True:
-            try:
-                # Break on player resurrection animation. If missed, also break on Idle
-                if self.player_animation in ("Event63000", "Idle"):
-                    break
-            except (MemoryReadError, UnicodeDecodeError):  # Read during death reset might fail
-                pass
+        with self._paused():
+            self.player_hp = 0
+            self._save_game_flags()
             self.clear_cache()
-            self.sleep(0.05)
-        while self.player_animation != "Idle":  # Wait for the player to reach a safe "Idle" state
-            self.sleep(0.05)
-        self._restore_game_flags()
+            self.sleep(0.5)  # Give the game time to register player death and change animation
+            while True:
+                try:
+                    # Don't accept Idle here. The player is also Idle for one tick before reviving
+                    if self.player_animation == "Event63000":
+                        break
+                except MemoryReadError, UnicodeDecodeError:  # Read during death reset might fail
+                    pass
+                self.clear_cache()
+                self.sleep(0.05)
+            while self.player_animation != "Idle":  # Wait until the player can act
+                self.sleep(0.05)
+            self._restore_game_flags()
 
     @property
     def lock_on(self) -> bool:
@@ -833,9 +819,6 @@ class DarkSoulsIII(Game):
 
         Measured as the current game save play time in milliseconds.
 
-        Note:
-            Also increases when global game speed is set to 0, but should not increase during lags.
-
         Warning:
             Possibly overflows after 1193h of play time.
 
@@ -848,71 +831,6 @@ class DarkSoulsIII(Game):
     def time(self, val: int):
         assert isinstance(val, int)
         self.mem.write_record(self.data.addresses["Time"], val)
-
-    @staticmethod
-    def timed(tend: int, tstart: int) -> float:
-        """Safe game time difference function.
-
-        If time has overflowed, uses 0 as best guess for tstart. Divides by 1000 to get the time
-        difference in seconds.
-
-        Args:
-            tend: End time.
-            tstart: Start time.
-
-        Returns:
-            The time difference.
-        """
-        return (tend - tstart) / 1000 if tend >= tstart else tend / 1000
-
-    def sleep(self, t: float):
-        """Custom sleep function.
-
-        Guarantees the specified time has passed in ingame time.
-
-        Args:
-            t: Time interval in seconds.
-        """
-        assert t > 0
-        assert self.game_speed > 0, "Game can't be paused during sleeps"
-        # We save the start time and use nonbusy python sleeps while t has not been reached
-        tstart, td = self.time, t
-        while True:
-            time.sleep(td)
-            tcurr = self.time
-            if self.timed(tcurr, tstart) > t:
-                break
-            td = max(t - self.timed(tcurr, tstart), 1e-3)  # 1e-3 is the min waiting interval
-
-    @property
-    def game_speed(self) -> float:
-        """The game loop speed.
-
-        Note:
-            Setting this value to 0 will effectively pause the game. Default speed is 1.
-
-        Warning:
-            The process slows down with game speeds lower than 1. Values close to 0 may cause
-            windows to assume the process has frozen.
-
-        Warning:
-            Values significantly higher than 1 (e.g. 5+) may not be achievable for the game loop.
-            This is probably dependant on the available hardware.
-
-        Returns:
-            The game loop speed.
-
-        Raises:
-            ValueError: The game speed was set to negative values.
-        """
-        return self._game_speed
-
-    @game_speed.setter
-    def game_speed(self, value: float):
-        if value < 0:
-            raise ValueError("Attempting to set a negative game speed")
-        self._speed_hack_connector.update_game_speed(value)
-        self._game_speed = value
 
     @property
     def gravity(self) -> bool:
@@ -940,14 +858,6 @@ class DarkSoulsIII(Game):
             return isinstance(self.player_hp, int)
         except MemoryReadError:
             return False
-
-    def pause(self):
-        """Pause the game by setting the global speed to 0."""
-        self.game_speed = 0
-
-    def resume(self):
-        """Resume the game by setting the global speed to 1."""
-        self.game_speed = 1
 
     def clear_cache(self):
         """Clear the address cache of the game memory.

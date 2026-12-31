@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from gymnasium import spaces
 
+from soulsgym.core.game_input import gamepad
 from soulsgym.envs.game_state import GameState
 from soulsgym.envs.soulsenv import SoulsEnv
 
@@ -47,15 +48,15 @@ class VordtEnv(SoulsEnv):
     CAM_SETUP_POSE = [0.0, -1.0, 0.0]
     VORDT_MAX_HP = 1328
 
-    def __init__(self, game_speed: float = 1.0, phase: int = 1, skip_steps: bool = False):
+    def __init__(self, realtime: bool = False, phase: int = 1, skip_steps: bool = False):
         """Initialize the observation and action spaces.
 
         Args:
-            game_speed: The speed of the game during :meth:`.SoulsEnv.step`. Defaults to 1.0.
+            realtime: Run the game at normal game speed and render every tick.
             phase: The phase of the boss fight. Either 1 or 2 for Vordt. Defaults to 1.
             skip_steps: Flag to skip steps while the player is disabled.
         """
-        super().__init__(game_speed=game_speed, skip_steps=skip_steps)
+        super().__init__(realtime=realtime, skip_steps=skip_steps)
         self.game: DarkSoulsIII  # Type hint only
         self.phase = phase
         pose_box_low = np.array(self.ARENA_LIM_LOW, dtype=np.float32)
@@ -171,8 +172,6 @@ class VordtEnv(SoulsEnv):
         Returns:
             A tuple of the first game state and the info dict after the reset.
         """
-        self._game_input.reset()
-        self._game_window.focus()
         if self._reload_required():
             self._reload()
         if self._arena_setup_required():
@@ -181,7 +180,6 @@ class VordtEnv(SoulsEnv):
             self._phase_setup()
         self._entity_reset()
         self._camera_reset()
-        self.game.pause()
         self.terminated = False
         self._game_state = self.game_state()
         return self.obs, self.info
@@ -205,12 +203,10 @@ class VordtEnv(SoulsEnv):
     def _reload(self):
         """Reload the environment completely."""
         self.game.vordt_flags = True
-        self.game.game_speed = 3  # Faster death
         self.game.reload()
         self._last_hard_reset = time.time()
         self._arena_init = False
         self._phase_init = False
-        self.game.game_speed = self._game_speed
 
     def _arena_setup_required(self) -> bool:
         """Check if the arena setup is required.
@@ -222,18 +218,12 @@ class VordtEnv(SoulsEnv):
 
     def _arena_setup(self):
         """Teleport the player to the arena, enter the fog gate and warp to the start position."""
-        self.game.game_speed = 3  # Faster teleport
         self.game.player_pose = self.game.data.coordinates[self.ENV_ID]["fog_wall"]
-        self.game.sleep(0.2)  # Wait for the teleport to finish
-        while not self.game.player_animation == "Idle":
-            self.game.sleep(0.1)  # Sometimes the teleport triggers a fall animation
         # Enter the fog gate
         self.game.camera_pose = self.CAM_SETUP_POSE
-        self._game_input.single_action("interact")
-        self.game.sleep(0.2)  # Wait for the fog gate animation to start
+        self.game.step(1, gamepad(["interact"]))
         while not self.game.player_animation == "Idle":
             self.game.sleep(0.1)
-        self.game.game_speed = self._game_speed
         self._arena_init = True
 
     def _phase_setup_required(self) -> bool:
@@ -249,13 +239,11 @@ class VordtEnv(SoulsEnv):
         if self.phase == 2:
             self.game.vordt_hp = 100
             self.game.allow_attacks = True
-            self.game.game_speed = 3
         while not self.game.vordt_animation == "Idle":
             self.game.sleep(0.1)
         while self.game.vordt_animation == "Idle":
             self.game.sleep(0.1)
         self.game.allow_attacks = False
-        self.game.pause()
         self.game.reset_boss_hp("vordt")
         self._phase_init = True
 
@@ -263,14 +251,12 @@ class VordtEnv(SoulsEnv):
         """Reset the player and boss entities."""
         self.game.allow_attacks = False
         self.game.allow_moves = False
-        self.game.game_speed = 3  # Faster reset
         self.game.player_frost_resistance = 1.0
         # self.game.player_frost_effect = 0.  TODO: Can't be set to 0, maybe change address?
         while not self._entity_reset_complete():
             self.game.player_pose = self.game.data.coordinates[self.ENV_ID]["player_init_pose"]
             self.game.vordt_pose = self.game.data.coordinates[self.ENV_ID]["boss_init_pose"]
             self.game.sleep(0.01)
-        self.game.pause()
         self.game.allow_attacks = True
         self.game.allow_moves = True
 
@@ -294,14 +280,10 @@ class VordtEnv(SoulsEnv):
 
     def _camera_reset(self):
         """Reset the camera to a locked on state."""
-        self.game.resume()
         while not self.game.lock_on:
-            self._lock_on()
-            self._game_input.update_input()
-            self.game.sleep(0.01)
-            self._game_input.reset()  # Prevent getting stuck if initial press is missed
-            if not self._game_window.focused:
-                self._game_window.focus()
+            actions = self._lock_on()
+            self.game.step(1, gamepad(actions), render=False)  # We need a button press and release
+            self.game.step(1, gamepad(actions, press=False))
 
     @staticmethod
     def compute_reward(game_state: VordtState, next_game_state: VordtState) -> float:

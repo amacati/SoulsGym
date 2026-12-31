@@ -28,18 +28,18 @@ have taken effect in the game when you write to these memory locations.
 from __future__ import annotations
 
 import ctypes
+import platform
 import re
 import struct
 from typing import NotRequired, TypedDict
 
 from iced_x86 import Decoder
 
-from soulsgym.core.platform import SYSTEM, System
 from soulsgym.core.static import address_base_patterns, address_bases
 from soulsgym.core.utils import Singleton, get_pid
 from soulsgym.exception import MemoryPatternScanError, MemoryReadError, MemoryWriteError
 
-if SYSTEM is System.WINDOWS:  # Windows-only backend imports
+if platform.system() == "Windows":  # Windows-only backend imports
     import pymem as pym
     import win32api
     import win32con
@@ -75,12 +75,12 @@ class GameMemory(metaclass=Singleton):
             process_name: The name of the game process.
         """
         self.pid = get_pid(process_name)
-        if SYSTEM is System.WINDOWS:
+        if platform.system() == "Windows":
             self._backend = _PymemBackend(self.pid, process_name)
-        elif SYSTEM is System.LINUX:
+        elif platform.system() == "Linux":
             self._backend = _GLibCBackend(self.pid, process_name)
         else:
-            raise NotImplementedError(f"GameMemory not implemented for {SYSTEM}!")
+            raise NotImplementedError(f"GameMemory not implemented for {platform.system()}!")
         self.base_address = self._backend.base_address
         self.address_cache: dict[str, int] = {}
         self.bases = self._load_bases(game_id)

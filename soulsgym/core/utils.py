@@ -50,11 +50,11 @@ class Singleton(type):
     _instances = WeakValueDictionary()
     _lock = Lock()
 
-    def __call__(cls, *args: Any, **kwargs: Any) -> Any:
+    def __call__[T](cls: type[T], *args: Any, **kwargs: Any) -> T:
         """Create the class if no object is already instantiated, otherwise return the instance."""
-        with cls._lock:
-            if cls not in cls._instances:
+        with Singleton._lock:
+            if cls not in Singleton._instances:
                 # This variable declaration is required to force a strong reference on the instance
-                instance = super(Singleton, cls).__call__(*args, **kwargs)
-                cls._instances[cls] = instance
-            return cls._instances[cls]
+                instance = type.__call__(cls, *args, **kwargs)
+                Singleton._instances[cls] = instance
+            return Singleton._instances[cls]

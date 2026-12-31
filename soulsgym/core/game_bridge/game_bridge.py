@@ -12,17 +12,37 @@ time.
 import socket
 import struct
 import time
+from enum import IntFlag
 from typing import NamedTuple
 
 from soulsgym.core.utils import Singleton
 from soulsgym.exception import InjectionFailure
 
 
+class Button(IntFlag):
+    """Gamepad buttons in XInput ``XINPUT_GAMEPAD`` layout. Combine them with ``|``."""
+
+    DPAD_UP = 0x0001
+    DPAD_DOWN = 0x0002
+    DPAD_LEFT = 0x0004
+    DPAD_RIGHT = 0x0008
+    START = 0x0010
+    BACK = 0x0020
+    LEFT_THUMB = 0x0040
+    RIGHT_THUMB = 0x0080
+    LEFT_SHOULDER = 0x0100
+    RIGHT_SHOULDER = 0x0200
+    A = 0x1000
+    B = 0x2000
+    X = 0x4000
+    Y = 0x8000
+
+
 class Gamepad(NamedTuple):
     """Controller state in XInput ``XINPUT_GAMEPAD`` layout.
 
     Attributes:
-        buttons: Button bitmask.
+        buttons: Pressed buttons, see :class:`Button`.
         left_trigger: Left trigger in [0, 255].
         right_trigger: Right trigger in [0, 255].
         left_x: Left stick x axis in [-32768, 32767].
@@ -59,6 +79,7 @@ class GameBridge(metaclass=Singleton):
             InjectionFailure: The control port did not open in time, the DLL is outdated, or it
                 reported a failure.
         """
+        self._step_mode = False
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -84,19 +105,16 @@ class GameBridge(metaclass=Singleton):
             msg = self.sock.recv(length, socket.MSG_WAITALL).decode()
             raise InjectionFailure(f"Game bridge loaded but failed to install: {msg}")
 
-    def step_mode(self, enabled: bool) -> int:
-        """Enter or leave step mode.
+    @property
+    def step_mode(self) -> bool:
+        """Advance the game in ticks through :meth:`step`."""
+        return self._step_mode
 
-        In step mode the game only advances in ticks through :meth:`step`.
-
-        Args:
-            enabled: Whether to enter step mode.
-
-        Returns:
-            The number of ticks the game ran since the DLL loaded.
-        """
+    @step_mode.setter
+    def step_mode(self, enabled: bool):
         self.sock.sendall(struct.pack("<BB", 0, enabled))
-        return self._recv_ticks()
+        self._recv_ticks()  # Wait for the DLL to confirm the change
+        self._step_mode = enabled
 
     def step(self, ticks: int, gamepad: Gamepad = Gamepad(), render: bool = True) -> int:
         """Advance the game by exactly ``ticks`` ticks in step mode.
@@ -113,6 +131,8 @@ class GameBridge(metaclass=Singleton):
         Returns:
             The number of ticks the game ran since the DLL loaded.
         """
+        assert self.step_mode, "The game only steps in step mode"
+        assert ticks > 0, "A step takes at least one tick"
         self.sock.sendall(struct.pack(f"<BI{Gamepad.struct_format}B", 1, ticks, *gamepad, render))
         return self._recv_ticks()
 

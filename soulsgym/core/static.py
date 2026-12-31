@@ -19,17 +19,6 @@ _data_paths = {
 }
 
 
-def _load_keybindings_and_mapping() -> tuple[dict, dict]:
-    keybindings, keymap = {}, {}
-    for game in _games:
-        with open(_data_paths[game] / "keys.yaml", "r") as f:
-            keys = yaml.load(f, Loader=yaml.SafeLoader)
-
-        keybindings[game] = keys["binding"]
-        keymap[game] = keys["keymap"]  # msdn.microsoft.com/en-us/library/dd375731
-    return keybindings, keymap
-
-
 def _load_actions() -> dict:
     actions = {}
     for game in _games:
@@ -112,23 +101,6 @@ def _load_addresses() -> tuple[dict, dict, dict]:
 
 
 # Initialize all static data dictionaries. Each dictionary is indexed by the game's name.
-keybindings = {}
-"""Dictionary mapping of player actions to keyboard keys.
-
-:meta hide-value:
-"""
-
-keymap = {}
-"""Dictionary mapping of keyboard keys to Windows virtual-key codes.
-
-See `virtual-key codes docs 
-<https://docs.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes>`_.
-
-:meta hide-value:
-"""
-
-keybindings, keymap = _load_keybindings_and_mapping()  # Load here to allow documentation
-
 actions = _load_actions()
 """Dictionary mapping of integers to action combinations.
 

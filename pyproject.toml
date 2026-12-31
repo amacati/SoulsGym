@@ -51,7 +51,6 @@ soulsgym = [
     "core/data/darksouls3/*.yaml",
     "core/data/eldenring/*.yaml",
     "core/game_bridge/_bin/*.dll",
-    "core/speedhack/_bin/*.dll",
     "envs/config/*.yaml",
 ]
 

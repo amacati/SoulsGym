@@ -4,11 +4,11 @@ At the lowest level we directly read and write to the game memory with the :mod:
 layer is leveraged in the :mod:`soulsgym.games` module to provide an abstraction layer and allows us
 to interact with the game as if we had access to the actual game properties.
 
-While we can change the game memory, we cannot trigger actions directly in game. Instead, we rely on
-the :mod:`.game_input` to trigger keystrokes to control the player.
+While we can change the game memory, we cannot trigger actions directly in game. Instead, we control
+the player with a virtual gamepad. The :mod:`.game_input` module maps actions to its state.
 
-To pause and accelerate the game, the :mod:`.speedhack` module provides functions to inject a DLL
-into the game process and dynamically change the game loop speed.
+The :mod:`.launcher` module starts the game with a DLL that we load into its process. Through this
+DLL, the :mod:`.game_bridge` module pauses the game, advances it in ticks and sets the gamepad.
 
 In addition to the ground truth game states like the exact player coordinates etc., we also read out
 the game's current frame with the :mod:`.game_window` module. It is a thin Python wrapper around

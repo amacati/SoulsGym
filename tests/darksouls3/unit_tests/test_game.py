@@ -13,7 +13,7 @@ from tests.utils import type_assert, greater_than_assert, geq_assert, shape_asse
 @cache
 def game_not_open() -> bool:
     try:
-        get_pid("DarkSoulsIII.exe")
+        get_pid(DarkSoulsIII.process_name)
         e = DarkSoulsIII()
         if not e.is_ingame:
             warnings.warn("DarkSoulsIII: Player is not in-game.")
@@ -90,10 +90,6 @@ game_attributes = {
     },
     "time": {
         "type": int,
-        ">=": 0
-    },
-    "game_speed": {
-        "type": float,
         ">=": 0
     },
     "gravity": {
