@@ -55,6 +55,8 @@ class IudexEnv(SoulsEnv):
     ARENA_LIM_LOW = [110.0, 540.0, -73.0, -3.1416]
     ARENA_LIM_HIGH = [190.0, 640.0, -55.0, 3.1416]
     CAM_SETUP_POSE = [0.378, 0.926, 0.0]
+    PLAYER_MAX_HP = 454  # The stats of this env only apply after the first reload
+    PLAYER_MAX_SP = 95
     IUDEX_MAX_HP = 1037  # When we are not in Cemetery of Ash, the boss HP read can be incorrect
     HARD_RESET_INTERVAL = 900  # Reset the environment every 15 minutes
 
@@ -74,7 +76,6 @@ class IudexEnv(SoulsEnv):
             skip_steps: Flag to skip steps while the player is disabled.
         """
         assert phase in (1, 2)
-        # DarkSoulsIII needs to be open at this point
         super().__init__(realtime=realtime, skip_steps=skip_steps)
         # The state space consists of multiple spaces. These represent:
         # 1)      Boss phase. Either 1 or 2 for Iudex
@@ -99,10 +100,11 @@ class IudexEnv(SoulsEnv):
         self.observation_space = spaces.Dict(
             {
                 "phase": spaces.Discrete(2, start=1),
-                "player_hp": spaces.Box(0, self.game.player_max_hp),
-                "player_max_hp": spaces.Discrete(1, start=self.game.player_max_hp),
-                "player_sp": spaces.Box(0, self.game.player_max_sp),
-                "player_max_sp": spaces.Discrete(1, start=self.game.player_max_sp),
+                "player_hp": spaces.Box(0, self.PLAYER_MAX_HP),
+                "player_max_hp": spaces.Discrete(1, start=self.PLAYER_MAX_HP),
+                # Actions can overdraw stamina
+                "player_sp": spaces.Box(-self.PLAYER_MAX_SP, self.PLAYER_MAX_SP),
+                "player_max_sp": spaces.Discrete(1, start=self.PLAYER_MAX_SP),
                 "boss_hp": spaces.Box(0, self.IUDEX_MAX_HP),
                 "boss_max_hp": spaces.Discrete(1, start=self.IUDEX_MAX_HP),
                 "player_pose": spaces.Box(pose_box_low, pose_box_high, dtype=np.float32),

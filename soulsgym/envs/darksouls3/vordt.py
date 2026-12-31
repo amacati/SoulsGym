@@ -47,6 +47,8 @@ class VordtEnv(SoulsEnv):
     ARENA_LIM_LOW = [13.0, -7.0, -27.0, -3.1416]
     ARENA_LIM_HIGH = [42.0, 46.0, -15.0, 3.1416]
     CAM_SETUP_POSE = [0.0, -1.0, 0.0]
+    PLAYER_MAX_HP = 483  # The stats of this env only apply after the first reload
+    PLAYER_MAX_SP = 98
     VORDT_MAX_HP = 1328
 
     def __init__(self, realtime: bool = False, phase: int = 1, skip_steps: bool = False):
@@ -69,10 +71,11 @@ class VordtEnv(SoulsEnv):
         self.observation_space = spaces.Dict(
             {
                 "phase": spaces.Discrete(2, start=1),
-                "player_hp": spaces.Box(0, self.game.player_max_hp),
-                "player_max_hp": spaces.Discrete(1, start=self.game.player_max_hp),
-                "player_sp": spaces.Box(0, self.game.player_max_sp),
-                "player_max_sp": spaces.Discrete(1, start=self.game.player_max_sp),
+                "player_hp": spaces.Box(0, self.PLAYER_MAX_HP),
+                "player_max_hp": spaces.Discrete(1, start=self.PLAYER_MAX_HP),
+                # Actions can overdraw stamina
+                "player_sp": spaces.Box(-self.PLAYER_MAX_SP, self.PLAYER_MAX_SP),
+                "player_max_sp": spaces.Discrete(1, start=self.PLAYER_MAX_SP),
                 "boss_hp": spaces.Box(0, self.VORDT_MAX_HP),
                 "boss_max_hp": spaces.Discrete(1, start=self.VORDT_MAX_HP),
                 "player_pose": spaces.Box(pose_box_low, pose_box_high, dtype=np.float32),
@@ -120,7 +123,8 @@ class VordtEnv(SoulsEnv):
         obs["boss_pose"] = obs["boss_pose"].astype(np.float32)
         obs["camera_pose"] = obs["camera_pose"].astype(np.float32)
         obs["frost_resistance"] = np.array([self.game.player_frost_resistance], np.float32)
-        obs["frost_effect"] = np.array([self.game.player_frost_effect], np.float32)
+        # Rounding errors in the game can make the effect slightly negative
+        obs["frost_effect"] = np.array([max(self.game.player_frost_effect, 0)], np.float32)
         return obs
 
     @property
@@ -130,7 +134,9 @@ class VordtEnv(SoulsEnv):
         Returns:
             The current info dict of the environment.
         """
-        return {"allowed_actions": self.current_valid_actions()}
+        action_mask = np.zeros(self.action_space.n, dtype=bool)
+        action_mask[self.current_valid_actions()] = True
+        return {"action_mask": action_mask}
 
     def game_state(self) -> VordtState:
         """Read the current game state.

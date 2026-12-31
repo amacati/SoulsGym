@@ -48,7 +48,7 @@ class SoulsEnv(gymnasium.Env, ABC):
         image data as well.
 
     Warning:
-        The target game has to be running at the initialization of :class:`SoulsEnv`.
+        The player has to be loaded into the world at the initialization of :class:`SoulsEnv`.
     """
 
     metadata = {"render_modes": []}

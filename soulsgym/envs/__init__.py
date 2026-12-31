@@ -8,8 +8,8 @@ have to define the ``ENV_ID`` attribute and a matching config file in the config
 boss specific setup has to be done inside the individual environments.
 
 Note:
-    The game is used as 'engine' for the environments. It has to be running before any environments
-    are created!
+    The game is used as 'engine' for the environments. The player has to be loaded into the world
+    before any environments are created!
 
 Once the fight starts, ``soulsgym`` keeps the player and the boss alive and at full health. HP
 losses are tracked internally instead. After the gym has determined that either the player or the
