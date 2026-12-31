@@ -72,11 +72,11 @@ addresses:
     type: int
   PlayerFrostResistance:
     base: WorldChrMan
-    offsets: [0x80, 0x1F90, 0x18, 0x1F0]
+    offsets: [0x80, 0x1F90, 0x20, 0x20]
     type: int  # Absolute value
   PlayerFrostResistanceMax:
     base: WorldChrMan
-    offsets: [0x80, 0x1F90, 0x18, 0x204]
+    offsets: [0x80, 0x1F90, 0x20, 0x34]
     type: int  # Absolute
   PlayerFrostEffect:
     base: GameDataMan
@@ -135,7 +135,7 @@ addresses:
     type: int
   IudexMaxHP:
     base: Iudex
-    offsets: [0x0, 0x320, 0x0, 0x1F90, 0x18, 0xE0]
+    offsets: [0x0, 0x320, 0x0, 0x1F90, 0x18, 0xDC]
     type: int
   IudexAnimation:
     base: Iudex
@@ -164,7 +164,7 @@ addresses:
     type: float
   IudexAttacks:
     base: Iudex
-    offsets: [0x0, 0x320, 0x0, 0x0, 0x1EE8]
+    offsets: [0x0, 0x320, 0x0, 0x1EE8]
     type: bytes
     length: 1
   IudexFlags:
@@ -210,5 +210,6 @@ addresses:
     length: 1
   VordtAttacks:
     base: Vordt
-    offsets: [0x0, 0x4C8, 0x0, 0x0, 0x1EE8]
+    offsets: [0x0, 0x4C8, 0x0, 0x1EE8]
     type: bytes
+    length: 1
