@@ -41,6 +41,7 @@ class VordtState(GameState):
 class VordtEnv(SoulsEnv):
     """The SoulsGym environment for Vordt of the Boreal Valley."""
 
+    game_id = "DarkSoulsIII"
     ENV_ID = "vordt"
     BONFIRE = "Dancer of the Boreal Valley"
     ARENA_LIM_LOW = [13.0, -7.0, -27.0, -3.1416]
@@ -96,15 +97,6 @@ class VordtEnv(SoulsEnv):
         # properly anymore. We therefore reset the environment every 15 minutes to avoid an
         # unintended performance degradation
         self._last_hard_reset = time.time()
-
-    @property
-    def game_id(self) -> str:
-        """Return the ID of the souls game that is required to run for this environment.
-
-        Returns:
-            The game ID.
-        """
-        return "DarkSoulsIII"
 
     @property
     def obs(self) -> dict:

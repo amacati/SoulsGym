@@ -54,6 +54,7 @@ class SoulsEnv(gymnasium.Env, ABC):
     metadata = {"render_modes": []}
     step_size = 0.1  # Seconds between each step
     # The following class variables have to be set by the child classes
+    game_id: ClassVar[str]
     ENV_ID: ClassVar[str]
     BONFIRE: ClassVar[str]
     ARENA_LIM_LOW: ClassVar[list[float]]
@@ -76,28 +77,10 @@ class SoulsEnv(gymnasium.Env, ABC):
         self.game.pause()
         # Initialize helper variables
         self._game_state: GameState = None
-        self._is_init = False
         self.terminated = False
         self._skip_steps = skip_steps  # Flag to allow stepping while only one action is valid
         self._set_game_properties()
         logger.debug("Env init complete")
-
-    @property
-    @abstractmethod
-    def game_id(self):
-        """Every Souls game has to define the base game (e.g. DarkSoulsIII, EldenRing, ...)."""
-
-    @abstractmethod
-    def reset(self, seed: int | None = None, options: Any | None = None) -> tuple[dict, dict]:
-        """Reset the environment to the beginning of an episode.
-
-        Args:
-            seed: Random seed. Required by gymnasium, but does not apply to SoulsGyms.
-            options: Options argument required by gymnasium. Not used in SoulsGym.
-
-        Returns:
-            A tuple of the first game state and the info dict after the reset.
-        """
 
     @staticmethod
     @abstractmethod
@@ -193,33 +176,7 @@ class SoulsEnv(gymnasium.Env, ABC):
         # Hit actions and parry (duration index 0) require SP > 0
         attack_ids = [16, 17, 18] if player_sp > 0 and current_duration >= durations[0] else []
         # ID 19 (do nothing) is always a valid action
-        movement_ids + roll_ids + attack_ids + [19]
         return movement_ids + roll_ids + attack_ids + [19]
-
-    def seed(seed: Any) -> list[int]:
-        """Set the random seed for the environment.
-
-        Since we cannot control the randomness of the game and can't precisely control the game,
-        loop, this function does not have any effect.
-
-        Note:
-            Setting the seed will **not** lead to reproducible results!
-
-        Args:
-            seed: Random seed.
-
-        Returns:
-            A list with 0 to comply with OpenAI's function signature.
-        """
-        logger.warning("Trying to set the seed, but SoulsGym can't control randomness in the game")
-        return [0]
-
-    def render(self):
-        """Render the environment.
-
-        This is a no-op since we can't render the environment and the game has to be open anyways.
-        """
-        logger.warning("Rendering the environment is useless, game has to be open anyways.")
 
     def _set_game_properties(self):
         """Set general game properties that help gym stability."""
@@ -350,20 +307,12 @@ class SoulsEnv(gymnasium.Env, ABC):
             game_state.player_hp = 0
             self._update_game_state(game_state)
 
-    def _lock_on(self, target_pose: np.ndarray | None = None) -> list[str]:
+    def _lock_on(self) -> list[str]:
         """Compute the actions that turn the camera towards the boss and press lock on.
-
-        If the optional target pose is given, the camera is instead oriented towards the coordinates
-        of the target pose. If the lock on attempt fails the camera is still oriented towards the
-        target pose. This way we imitate a lock on even if we can't actually establish lock on.
 
         Note:
             Lock on is disabled during the *ThrowAtk* and *ThrowDef* player animations because it is
             disabled on the game side for these animations.
-
-        Args:
-            target_pose: The target pose towards which the camera should be oriented from its
-                current position.
 
         Returns:
             The actions for the next step. Empty if the player is already locked on.
@@ -371,9 +320,9 @@ class SoulsEnv(gymnasium.Env, ABC):
         if self.game.lock_on or self.game.player_animation in ("ThrowAtk", "ThrowDef"):
             return []
         cpose = self.game.camera_pose
-        if target_pose is None:
-            target_pose = getattr(self.game, self.ENV_ID + "_pose") - self.game.player_pose
-        normal = target_pose[:3] / np.linalg.norm(target_pose[:3])
+        boss_pose = getattr(self.game, self.ENV_ID + "_pose")
+        normal = boss_pose[:3] - self.game.player_pose[:3]
+        normal /= np.linalg.norm(normal)
         if np.dot(cpose[3:], normal) > 0.8:
             return ["lock_on"]
         dz = cpose[5] - normal[2]  # Camera pose is [x, y, z, nx, ny, nz], we need nz

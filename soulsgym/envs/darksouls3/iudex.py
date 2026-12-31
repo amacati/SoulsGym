@@ -49,6 +49,7 @@ class IudexEnv(SoulsEnv):
     The environment uses the ground truth information from the game as observation space.
     """
 
+    game_id = "DarkSoulsIII"
     ENV_ID = "iudex"
     BONFIRE = "Cemetery of Ash"
     ARENA_LIM_LOW = [110.0, 540.0, -73.0, -3.1416]
@@ -124,15 +125,6 @@ class IudexEnv(SoulsEnv):
         # properly anymore. We therefore reset the environment every 15 minutes to avoid an
         # unintended performance degradation
         self._last_hard_reset = time.time()
-
-    @property
-    def game_id(self) -> str:
-        """Return the ID of the souls game that is required to run for this environment.
-
-        Returns:
-            The game ID.
-        """
-        return "DarkSoulsIII"
 
     @property
     def obs(self) -> dict[str, Any]:
