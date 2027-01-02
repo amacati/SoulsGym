@@ -50,12 +50,35 @@ if platform.system() == "Windows":  # Windows-only backend imports
 
 
 class AddressRecord(TypedDict):
-    """Type definition for an address record."""
+    """Location and type of a value in the game memory.
+
+    Attributes:
+        base: Name of the pointer chain's base address.
+        offsets: Offsets of the pointer chain.
+        type: Type of the value, either int, float, str or bytes.
+        length: Length of str and bytes values in bytes.
+        strides: Distance between array elements for each offset, 0 for fixed offsets.
+    """
 
     base: str
     offsets: list[int]
     type: str
-    length: NotRequired[int]  # Length of string or byte arrays
+    length: NotRequired[int]
+    strides: NotRequired[list[int]]
+
+
+def index_record(record: AddressRecord, indices: tuple[int, ...]) -> AddressRecord:
+    """Select a single element of an address record with strides.
+
+    Args:
+        record: The address record.
+        indices: Array index for each offset.
+
+    Returns:
+        The address record of the element.
+    """
+    offsets = zip(record["offsets"], record["strides"], indices, strict=True)
+    return record | {"offsets": [offset + stride * index for offset, stride, index in offsets]}
 
 
 class GameMemory(metaclass=Singleton):

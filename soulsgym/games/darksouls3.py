@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from soulsgym.core.game_input import gamepad
+from soulsgym.core.game_memory import index_record
 from soulsgym.core.utils import wrap_to_pi
 from soulsgym.exception import MemoryReadError
 from soulsgym.games import Game
@@ -654,7 +655,7 @@ class DarkSoulsIII(Game):
         # If lock on is already established and target is out of tolerances, the cam can't move. We
         # limit camera rotations to 50 actions to not run into an infinite loop where the camera
         # tries to move but can't because lock on prevents it from actually moving
-        with self._paused():
+        with self._temporarily(paused=True):
             while (abs(dz) > 0.05 or abs(d_angle) > 0.05) and t < 50:
                 actions = []
                 if abs(dz) > 0.05:
@@ -750,7 +751,7 @@ class DarkSoulsIII(Game):
 
     def reload(self):
         """Kill the player, clear the address cache and wait for the player to respawn."""
-        with self._paused():
+        with self._temporarily(paused=True):
             self.player_hp = 0
             self._save_game_flags()
             self.clear_cache()
@@ -767,6 +768,56 @@ class DarkSoulsIII(Game):
             while self.player_animation != "Idle":  # Wait until the player can act
                 self.sleep(0.05)
             self._restore_game_flags()
+
+    def respawn(self):
+        """Respawn all enemies of the area.
+
+        Includes bosses and other enemies that do not respawn when resting at a bonfire.
+        """
+        with self._temporarily(paused=True, allow_hits=False):
+            # The player freezes if the respawn removes an enemy that is about to grab them. Without
+            # hits no new grab connects. Grabs that are in progress show after three ticks
+            self.step(3)
+            while self.player_animation != "Idle":
+                self.step(1)
+            disabled_respawns = self._disabled_respawns()
+            for address in disabled_respawns:
+                self.mem.write_bit(address, 1, False)
+            respawn_state = self.data.addresses["RespawnState"]
+            self.mem.write_record(respawn_state, 1)
+            while self.mem.read_record(respawn_state):
+                self.step(1, render=False)
+            for address in disabled_respawns:
+                self.mem.write_bit(address, 1, True)
+            self.clear_cache()
+
+    def _disabled_respawns(self) -> list[int]:
+        """Return the addresses of all loaded disabled respawn flags."""
+        self.clear_cache()  # Pick up character changes when having moved to a new area
+        addresses = []
+        # There is one set per loaded map. The last three sets hold players and ghosts
+        for i in range(self.mem.read_record(self.data.addresses["CharacterSetCount"]) - 3):
+            count = index_record(self.data.addresses["CharacterCount"], (i, 0))
+            for j in range(self.mem.read_record(count)):
+                # The game frees parameters of humans when they respawn, so we can't restore them
+                model = index_record(self.data.addresses["CharacterModel"], (i, 0, j, 0))
+                if self.mem.read_record(model) == 0:
+                    continue
+                flags = self.data.addresses["CharacterNpcParamFlags"]
+                flags = index_record(flags, (i, 0, j, 0, 0, 0))
+                if self.mem.read_record(flags)[0] & 0x2:  # Check if the respawn is disabled (bit 1)
+                    addresses.append(self.mem.resolve_record(flags))
+        return addresses
+
+    def reset_iudex_model(self):
+        """Show Iudex Gundyr's model parts of phase 1."""
+        # Respawning Iudex while in phase 2 will not reset the model parts, so we add an option to
+        # do that manually
+        entity = self.mem.resolve_record(self.data.addresses["IudexEventEntity"])
+        address = self.mem.base_address + self.data.functions["SetDisplayMaskBit"]["address"]
+        with self._temporarily(paused=True):
+            for bit, value in ((0, 1), (2, 0), (3, 1), (4, 1)):
+                self._bridge.call(address, entity, bit, value)
 
     @property
     def lock_on(self) -> bool:

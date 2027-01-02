@@ -74,7 +74,7 @@ class SoulsEnv(gymnasium.Env, ABC):
         if not self.game.is_ingame:
             logger.error("Player is not loaded into the game")
             raise GameStateError("Player is not loaded into the game")
-        self.game.pause()
+        self.game.paused = True
         # Initialize helper variables
         self._game_state: GameState = None
         self.terminated = False
@@ -147,7 +147,7 @@ class SoulsEnv(gymnasium.Env, ABC):
         self.game.allow_deaths = True
         self.game.allow_weapon_durability_dmg = True
         self.game.reload()
-        self.game.resume()
+        self.game.paused = False
         logger.debug("SoulsEnv close successful")
 
     def current_valid_actions(self) -> list[int]:
@@ -376,7 +376,7 @@ class SoulsEnvDemo(SoulsEnv):
         """Continue the game after finishing the demo."""
         super()._step(action)
         if self.terminated:
-            self.game.resume()
+            self.game.paused = False
 
     def _step_check(self, game_state: GameState) -> bool:
         """Check if game and player state are within expected values.

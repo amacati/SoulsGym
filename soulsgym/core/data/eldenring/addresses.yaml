@@ -129,3 +129,4 @@ addresses:
     type: bytes
     length: 1
 bases: {}
+functions: {}

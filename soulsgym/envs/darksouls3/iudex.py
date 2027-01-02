@@ -418,7 +418,7 @@ class IudexEnvDemo(SoulsEnvDemo, IudexEnv):
         Returns:
             A tuple of the first game state and the info dict after the reset.
         """
-        self.game.pause()  # A finished demo resumes the game
+        self.game.paused = True  # A finished demo resumes the game
         self._reload()
         self.phase = 1
         return super().reset()

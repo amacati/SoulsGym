@@ -88,8 +88,8 @@ def _load_bonfires() -> dict:
     return bonfires
 
 
-def _load_addresses() -> tuple[dict, dict, dict]:
-    address_bases, addresses, address_base_patterns = {}, {}, {}
+def _load_addresses() -> tuple[dict, dict, dict, dict]:
+    address_bases, addresses, address_base_patterns, functions = {}, {}, {}, {}
     for game in _games:
         with open(_data_paths[game] / "addresses.yaml", "r") as f:
             adresses = yaml.load(f, Loader=yaml.SafeLoader)
@@ -97,7 +97,8 @@ def _load_addresses() -> tuple[dict, dict, dict]:
         address_bases[game] = adresses["bases"]
         addresses[game] = adresses["addresses"]
         address_base_patterns[game] = adresses["bases_by_pattern"]
-    return address_bases, addresses, address_base_patterns
+        functions[game] = adresses["functions"]
+    return address_bases, addresses, address_base_patterns, functions
 
 
 # Initialize all static data dictionaries. Each dictionary is indexed by the game's name.
@@ -169,4 +170,10 @@ address_base_patterns = {}
 :meta hide-value:
 """
 
-address_bases, addresses, address_base_patterns = _load_addresses()
+functions = {}
+"""Dictionary of callable game functions with their address, description and arguments.
+
+:meta hide-value:
+"""
+
+address_bases, addresses, address_base_patterns, functions = _load_addresses()

@@ -10,7 +10,7 @@ Note:
 
 Warning:
     While the game runs freely, race conditions with the main game loop *will* occur and overwrite
-    values. Coordinates are most affected by this. Pause the game with :meth:`.Game.pause` for
+    values. Coordinates are most affected by this. Pause the game with :attr:`.Game.paused` for
     reliable writes.
 """
 
@@ -20,7 +20,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Generator
+from typing import Any, Generator
 
 from soulsgym.core.game_bridge import GameBridge, Gamepad
 from soulsgym.core.game_memory import GameMemory
@@ -35,6 +35,7 @@ from soulsgym.core.static import (
     boss_animations,
     coordinates,
     critical_player_animations,
+    functions,
     player_animations,
     player_stats,
 )
@@ -58,6 +59,7 @@ class StaticGameData:
     address_bases: dict
     addresses: dict
     address_base_patterns: dict
+    functions: dict
 
     def __init__(self, game_id: str):
         """Load the static data for the specific game.
@@ -75,6 +77,7 @@ class StaticGameData:
         self.address_bases = address_bases[game_id]
         self.addresses = addresses[game_id]
         self.address_base_patterns = address_base_patterns[game_id]
+        self.functions = functions[game_id]
 
 
 class Game(ABC):
@@ -85,7 +88,7 @@ class Game(ABC):
     :attr:`~.Game.camera_pose`. We haven't found a method to directly manipulate the camera pose
     and instead turn the camera with the virtual gamepad.
 
-    The game runs freely until :meth:`.Game.pause`. While paused, it only advances through
+    The game runs freely until :attr:`.Game.paused` is set. While paused, it only advances through
     :meth:`.Game.step`, and ignores mouse, keyboard and window focus.
     """
 
@@ -110,26 +113,33 @@ class Game(ABC):
         """The screen capture. Starts on first use, because it needs an open game window."""
         return GameWindow(self.game_id)
 
-    def pause(self):
-        """Pause the game.
+    @property
+    def paused(self) -> bool:
+        """Whether the game is paused.
 
-        A paused game advances through :meth:`.Game.step`.
+        While paused, the game only advances through :meth:`.Game.step` and :meth:`.Game.sleep`.
         """
-        self._bridge.step_mode = True
+        return self._bridge.step_mode
 
-    def resume(self):
-        """Resume the game without stepping."""
-        self._bridge.step_mode = False
+    @paused.setter
+    def paused(self, flag: bool):
+        self._bridge.step_mode = flag
 
     @contextmanager
-    def _paused(self) -> Generator[None]:
-        """Pause the game within the context, and let it run again if it ran before."""
-        step_mode = self._bridge.step_mode
-        self.pause()
+    def _temporarily(self, **properties: Any) -> Generator[None]:
+        """Set game properties within the context and restore them afterwards.
+
+        Args:
+            properties: Names and temporary values of the properties.
+        """
+        previous = {name: getattr(self, name) for name in properties}
         try:
+            for name, value in properties.items():
+                setattr(self, name, value)
             yield
         finally:
-            self._bridge.step_mode = step_mode
+            for name, value in reversed(previous.items()):
+                setattr(self, name, value)
 
     def step(self, ticks: int, gamepad: Gamepad = Gamepad(), render: bool = True):
         """Advance the paused game by exactly ``ticks`` ticks.
@@ -139,7 +149,7 @@ class Game(ABC):
             gamepad: The gamepad state during these ticks.
             render: Whether to render the last tick. Realtime mode always renders every tick.
         """
-        assert self._bridge.step_mode, "The game must be paused to step it"
+        assert self.paused, "The game must be paused to step it"
         if not self.realtime:
             self._bridge.step(ticks, gamepad, render)
             return
@@ -154,7 +164,7 @@ class Game(ABC):
         Args:
             t: Game time in seconds. A paused game rounds it up to full ticks.
         """
-        if self._bridge.step_mode:
+        if self.paused:
             self.step(math.ceil(t * self.tick_rate))
             return
         time.sleep(t)

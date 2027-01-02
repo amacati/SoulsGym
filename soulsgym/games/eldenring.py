@@ -271,7 +271,7 @@ class EldenRing(Game):
         # If lock on is already established and target is out of tolerances, the cam can't move. We
         # limit camera rotations to 50 actions to not run into an infinite loop where the camera
         # tries to move but can't because lock on prevents it from actually moving
-        with self._paused():
+        with self._temporarily(paused=True):
             while (abs(dz) > 0.1 or abs(d_angle) > 0.1) and t < 50:
                 actions = []
                 if abs(dz) > 0.1:
